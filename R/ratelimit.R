@@ -17,6 +17,39 @@ ratelimit_default_pause <- function() {
   env_num("BIOHTTP_RATELIMIT_DEFAULT_PAUSE", 5)
 }
 
+# The longest pause a call waits out by itself. A source can send
+# Retry-After: 3600, and in a Shiny app an hour of sleep is an hour of a
+# frozen session. Past this the call returns rate_limited at once, with the
+# requested wait in retry_after, and the caller decides what to do (#58).
+ratelimit_max_pause <- function() {
+  env_num("BIOHTTP_RATELIMIT_MAX_PAUSE", 60)
+}
+
+pause_too_long <- function(seconds) {
+  isTRUE(seconds > ratelimit_max_pause())
+}
+
+# Seconds left on a host's recorded pause, 0 when there is none.
+ratelimit_remaining <- function(host, now = as.numeric(Sys.time())) {
+  max((ratelimit[[host]] %||% -Inf) - now, 0)
+}
+
+# The envelope for a call not sent because the host's pause is past the
+# ceiling. No request went out, so there is no HTTP code.
+status_paused <- function(source, host, remaining) {
+  status_rate_limited(
+    source = source,
+    http = NA_integer_,
+    detail = sprintf(
+      "%s asked for a pause of %.0f seconds, longer than the %.0f seconds BIOHTTP_RATELIMIT_MAX_PAUSE allows",
+      host,
+      remaining,
+      ratelimit_max_pause()
+    ),
+    retry_after = remaining
+  )
+}
+
 #' Record a pause for a host
 #'
 #' Sets how long the next dispatch to `host` should wait: from a 429 or
@@ -61,6 +94,11 @@ ratelimit_record <- function(
 #' A no-op when the host has no pause recorded, or the recorded one has
 #' already elapsed. `sleep` is injectable so a test can assert the duration
 #' asked for without actually waiting for it.
+#'
+#' This function waits for the whole pause, however long. The batched calls
+#' check the pause first: one longer than `BIOHTTP_RATELIMIT_MAX_PAUSE` (60
+#' seconds by default) is not waited out, and the call returns `rate_limited`
+#' with the remaining wait in `retry_after`.
 #'
 #' @param host A hostname.
 #' @param now The current time in seconds since the epoch.

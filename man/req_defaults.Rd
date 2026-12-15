@@ -40,6 +40,11 @@ A retry covers a 429, the standard 5xx codes (see \code{\link[=is_transient]{is_
 request that got no response at all, such as a timeout or a dropped
 connection. The batched path in \code{\link[=perform_many]{perform_many()}} retries the same set.
 
+A response whose \code{Retry-After} asks for more than
+\code{BIOHTTP_RATELIMIT_MAX_PAUSE} seconds (60 by default) is not retried, since
+httr2 would sleep that whole wait first. It comes back at once, and the
+envelope carries the requested wait in \code{retry_after}.
+
 \code{req_error()} is disarmed here on purpose. httr2 would otherwise raise on a
 non-2xx, and this package normalizes every outcome into an envelope instead,
 so \code{\link[=perform]{perform()}} needs the response object rather than a condition.

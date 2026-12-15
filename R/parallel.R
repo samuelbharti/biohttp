@@ -79,6 +79,12 @@ group_by_host <- function(hosts) {
 #' pass also records a pause, so the next call to the same host waits it out.
 #' See [transport_stats()] to see what a call actually dispatched.
 #'
+#' A pause longer than `BIOHTTP_RATELIMIT_MAX_PAUSE` (60 seconds by default)
+#' is not waited out. When the host's pause is already that long, nothing is
+#' sent and every request comes back `rate_limited`, with the remaining wait
+#' in `retry_after`. When a pass asks for that long a wait, the batch stops
+#' and each request keeps its last result.
+#'
 #' @param reqs A list of httr2 requests, each prepared with [req_defaults()].
 #' @param source A friendly label for the service, used in the user-facing
 #'   message. For example `"MyGene"`.
@@ -180,9 +186,21 @@ perform_many_with <- function(
         }
         break
       }
-      # A no-op on the first pass, when nothing has recorded a pause yet.
-      # On a retry pass this is where a 429's Retry-After from the previous
-      # pass is actually honored.
+      # A pause past the ceiling is not waited out (#58). On the first pass
+      # nothing goes out and each entry comes back rate_limited, with the
+      # wait in retry_after. On a later pass each entry keeps its last result.
+      remaining <- ratelimit_remaining(host)
+      if (pause_too_long(remaining)) {
+        if (pass == 1L) {
+          for (i in todo) {
+            out[[i]] <- status_paused(source, host, remaining)
+          }
+        }
+        break
+      }
+      # A no-op when nothing has recorded a pause for the host. On a retry
+      # pass this is where a 429's Retry-After from the previous pass is
+      # actually honored.
       ratelimit_wait(host, sleep = sleep)
       # on_error = "continue" is what keeps the contract: a transport failure
       # lands in the result list as a condition instead of aborting the batch, and
@@ -233,7 +251,12 @@ perform_many_with <- function(
       )
       pause <- suppressWarnings(max(retry_after, na.rm = TRUE))
       if (!is.finite(pause) || pause <= 0) {
-        pause <- base_pause * 2^(pass - 1) * stats::runif(1, 0.8, 1.2)
+        # Only a wait the source asked for can end the batch at the ceiling,
+        # so the backoff stays under it.
+        pause <- min(
+          base_pause * 2^(pass - 1) * stats::runif(1, 0.8, 1.2),
+          ratelimit_max_pause()
+        )
       }
       ratelimit_record(host, retry_after = pause)
       todo <- todo[retryable]

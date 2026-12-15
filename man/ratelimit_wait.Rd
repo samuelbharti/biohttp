@@ -23,6 +23,12 @@ A no-op when the host has no pause recorded, or the recorded one has
 already elapsed. \code{sleep} is injectable so a test can assert the duration
 asked for without actually waiting for it.
 }
+\details{
+This function waits for the whole pause, however long. The batched calls
+check the pause first: one longer than \code{BIOHTTP_RATELIMIT_MAX_PAUSE} (60
+seconds by default) is not waited out, and the call returns \code{rate_limited}
+with the remaining wait in \code{retry_after}.
+}
 \examples{
 ratelimit_reset()
 ratelimit_wait("rest.ensembl.org")

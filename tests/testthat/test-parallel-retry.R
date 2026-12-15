@@ -195,6 +195,77 @@ test_that("a 500 on the last pass records no pause", {
   expect_identical(ratelimit_wait("rl.test", sleep = function(s) NULL), 0)
 })
 
+test_that("a Retry-After past the ceiling ends the batch at once (#58)", {
+  breaker_reset()
+  ratelimit_reset()
+  calls <- 0L
+  httr2::local_mocked_responses(function(req) {
+    calls <<- calls + 1L
+    httr2::response(status_code = 429, headers = list(`Retry-After` = "3600"))
+  })
+  reqs <- list(req_defaults(httr2::request("https://rl.test/a")))
+
+  res <- perform_many_with(
+    reqs,
+    "S",
+    max_active = 6,
+    progress = FALSE,
+    read_body = read_json_body,
+    max_tries = 3,
+    sleep = function(s) stop("a wait past the ceiling is never slept")
+  )
+
+  expect_identical(calls, 1L)
+  expect_identical(res[[1]]$status, "rate_limited")
+  expect_equal(res[[1]]$retry_after, 3600)
+  ratelimit_reset()
+})
+
+test_that("a batch to a host paused past the ceiling sends nothing (#58)", {
+  breaker_reset()
+  ratelimit_reset()
+  ratelimit_record("rl.test", retry_after = 600)
+  httr2::local_mocked_responses(function(req) stop("nothing may be sent"))
+  reqs <- lapply(
+    c("https://rl.test/a", "https://rl.test/b"),
+    function(url) req_defaults(httr2::request(url))
+  )
+
+  res <- perform_many(reqs, "S")
+
+  expect_identical(
+    vapply(res, function(r) r$status, character(1)),
+    c("rate_limited", "rate_limited")
+  )
+  expect_true(is.na(res[[1]]$http))
+  expect_equal(res[[1]]$retry_after, 600, tolerance = 1)
+  expect_match(res[[1]]$detail, "BIOHTTP_RATELIMIT_MAX_PAUSE", fixed = TRUE)
+  ratelimit_reset()
+})
+
+test_that("the ceiling follows BIOHTTP_RATELIMIT_MAX_PAUSE", {
+  breaker_reset()
+  ratelimit_reset()
+  withr::local_envvar(BIOHTTP_RATELIMIT_MAX_PAUSE = "1000")
+  ratelimit_record("rl.test", retry_after = 600)
+  httr2::local_mocked_responses(function(req) ok_response())
+  reqs <- list(req_defaults(httr2::request("https://rl.test/a")))
+  slept <- NULL
+
+  res <- perform_many_with(
+    reqs,
+    "S",
+    max_active = 6,
+    progress = FALSE,
+    read_body = read_json_body,
+    sleep = function(s) slept <<- s
+  )
+
+  expect_identical(res[[1]]$status, "ok")
+  expect_equal(slept, 600, tolerance = 1)
+  ratelimit_reset()
+})
+
 test_that("a 404 is a settled answer and is never retried", {
   breaker_reset()
   calls <- 0L

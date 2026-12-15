@@ -42,6 +42,13 @@ app_process <- function() {
     )
   })
 
+  app$locals$limited <- 0L
+  app$get("/limited", function(req, res) {
+    req$app$locals$limited <- req$app$locals$limited + 1L
+    res$set_header("Retry-After", "3600")
+    res$set_status(429)$send_json(list(), auto_unbox = TRUE)
+  })
+
   app$get("/dead", function(req, res) {
     req$app$locals$dead <- req$app$locals$dead + 1L
     res$set_status(404)$send_json(
@@ -54,7 +61,11 @@ app_process <- function() {
   # HTTP rather than sharing a variable.
   app$get("/count", function(req, res) {
     res$set_status(200)$send_json(
-      list(flaky = req$app$locals$flaky, dead = req$app$locals$dead),
+      list(
+        flaky = req$app$locals$flaky,
+        dead = req$app$locals$dead,
+        limited = req$app$locals$limited
+      ),
       auto_unbox = TRUE
     )
   })
@@ -103,6 +114,28 @@ test_that("a timeout is retried in a single call (#59)", {
 
   expect_identical(res$status, "ok")
   expect_equal(res$data$attempts, 2)
+})
+
+test_that("a Retry-After past the ceiling comes back at once (#58)", {
+  proc <- app_process()
+  on.exit(try(proc$stop(), silent = TRUE), add = TRUE)
+  breaker_reset()
+  cache_reset()
+
+  started <- Sys.time()
+  res <- perform(
+    req_defaults(
+      httr2::request(proc$url("/limited")),
+      max_tries = 3,
+      timeout = 10
+    ),
+    "Limited"
+  )
+
+  expect_identical(res$status, "rate_limited")
+  expect_equal(res$retry_after, 3600)
+  expect_equal(seen(proc)$limited, 1)
+  expect_lt(as.numeric(Sys.time() - started, units = "secs"), 10)
 })
 
 test_that("a 404 is not retried, because it is a settled answer", {

@@ -44,6 +44,13 @@ user_agent <- function(
   sprintf("%s/%s (%s)", identity, version, paste(parts, collapse = "; "))
 }
 
+# is_transient(), less a response that asks for a wait past the ceiling. httr2
+# sleeps the full Retry-After before its next try, so retrying that response
+# would hold the call for as long as the source asked (#58).
+retry_is_transient <- function(resp) {
+  is_transient(resp) && !pause_too_long(httr2::resp_retry_after(resp))
+}
+
 # Indirection so req_defaults() can default its `user_agent` argument without
 # the argument name shadowing the function of the same name.
 default_user_agent <- function() {
@@ -76,6 +83,11 @@ is_transient <- function(resp) {
 #' A retry covers a 429, the standard 5xx codes (see [is_transient()]), and a
 #' request that got no response at all, such as a timeout or a dropped
 #' connection. The batched path in [perform_many()] retries the same set.
+#'
+#' A response whose `Retry-After` asks for more than
+#' `BIOHTTP_RATELIMIT_MAX_PAUSE` seconds (60 by default) is not retried, since
+#' httr2 would sleep that whole wait first. It comes back at once, and the
+#' envelope carries the requested wait in `retry_after`.
 #'
 #' `req_error()` is disarmed here on purpose. httr2 would otherwise raise on a
 #' non-2xx, and this package normalizes every outcome into an envelope instead,
@@ -121,7 +133,7 @@ req_defaults <- function(
   req <- httr2::req_retry(
     req,
     max_tries = max_tries,
-    is_transient = is_transient,
+    is_transient = retry_is_transient,
     retry_on_failure = TRUE
   )
   # Do not let httr2 raise on an HTTP error; perform() normalizes it instead.
