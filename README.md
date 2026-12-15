@@ -34,7 +34,7 @@ pak::pak("samuelbharti/biohttp")
 
 # a tagged release rather than the tip of main. The tags are listed at
 # https://github.com/samuelbharti/biohttp/releases
-pak::pak("samuelbharti/biohttp@v0.1.2")
+pak::pak("samuelbharti/biohttp@v0.2.0")
 ```
 
 GitHub installs are built from source, so they need the usual R build tools.
