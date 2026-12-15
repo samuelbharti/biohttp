@@ -36,11 +36,12 @@ the moment the source comes back.
 \section{Stale results}{
 
 With \code{stale = TRUE}, an expired success is kept when it is read, and
-\code{fetch()} runs as usual. When the refresh fails with \code{error}, \code{timeout},
-\code{rate_limited}, or \code{skipped}, the old data comes back with status \code{stale},
-and \code{detail} says how old it is and why the refresh failed. A refresh that
-succeeds replaces the old copy. A \code{no_data} refresh is returned as it is,
-because the source has answered that it has nothing now.
+\code{fetch()} runs as usual. When the refresh meets an outage (\code{timeout},
+\code{rate_limited}, \code{skipped}, or an \code{error} with no response or a 5xx), the
+old data comes back with status \code{stale}, and \code{detail} says how old it is
+and why the refresh failed. A refresh that succeeds replaces the old copy.
+A \code{no_data} refresh, or a 4xx such as a 401, is returned as it is, because
+the source has answered.
 
 A stale result is never stored, so the next call tries the source again.
 An expired entry stays in the store until a refresh replaces it, a call

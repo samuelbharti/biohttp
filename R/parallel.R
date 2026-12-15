@@ -481,7 +481,7 @@ cached_many <- function(
 #'   the batch. `NULL`, the default, means the configured lifetime from
 #'   `BIOHTTP_CACHE_TTL`. See [cached()].
 #' @param stale Whether an expired success is returned, with status `stale`,
-#'   for each entry whose refresh fails. See [cached()].
+#'   for each entry whose refresh meets an outage. See [cached()].
 #'
 #' @return A list of envelopes, one per request, in the order of `path` and
 #'   `queries`.

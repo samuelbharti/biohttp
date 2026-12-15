@@ -52,7 +52,7 @@ the batch. \code{NULL}, the default, means the configured lifetime from
 \code{BIOHTTP_CACHE_TTL}. See \code{\link[=cached]{cached()}}.}
 
 \item{stale}{Whether an expired success is returned, with status \code{stale},
-for each entry whose refresh fails. See \code{\link[=cached]{cached()}}.}
+for each entry whose refresh meets an outage. See \code{\link[=cached]{cached()}}.}
 
 \item{curl_options}{An optional named list of curl options, passed to
 \code{\link[httr2:req_options]{httr2::req_options()}}. See \code{\link[=req_defaults]{req_defaults()}}.}

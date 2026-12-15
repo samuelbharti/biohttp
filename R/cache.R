@@ -281,13 +281,17 @@ cache_get <- function(key) {
 }
 
 # A failed refresh of an expired success, answered with that success as a
-# stale envelope. Only a failure falls back. A no_data is the source saying it
-# has nothing for this query now, so the old copy is out of date, not a stand-in
-# for an answer that did not arrive.
-STALE_FALLBACK <- c("error", "timeout", "rate_limited", "skipped")
+# stale envelope. Only an outage falls back: no response, a 5xx, a timeout, a
+# rate limit, or an open breaker. A no_data, or a 4xx such as a 401 for a
+# revoked token, is the source's answer for this query now, so the old copy
+# is out of date, not a stand-in for an answer that did not arrive.
+is_outage <- function(res) {
+  isTRUE(res$status %in% c("timeout", "rate_limited", "skipped")) ||
+    (identical(res$status, "error") && (is.na(res$http) || res$http >= 500L))
+}
 
 serve_stale <- function(hit, res) {
-  if (is.null(hit) || hit$fresh || !isTRUE(res$status %in% STALE_FALLBACK)) {
+  if (is.null(hit) || hit$fresh || !is_outage(res)) {
     return(res)
   }
   old <- hit$value
@@ -367,11 +371,12 @@ cache_key <- function(source, key, params = NULL) {
 #'
 #' @section Stale results:
 #' With `stale = TRUE`, an expired success is kept when it is read, and
-#' `fetch()` runs as usual. When the refresh fails with `error`, `timeout`,
-#' `rate_limited`, or `skipped`, the old data comes back with status `stale`,
-#' and `detail` says how old it is and why the refresh failed. A refresh that
-#' succeeds replaces the old copy. A `no_data` refresh is returned as it is,
-#' because the source has answered that it has nothing now.
+#' `fetch()` runs as usual. When the refresh meets an outage (`timeout`,
+#' `rate_limited`, `skipped`, or an `error` with no response or a 5xx), the
+#' old data comes back with status `stale`, and `detail` says how old it is
+#' and why the refresh failed. A refresh that succeeds replaces the old copy.
+#' A `no_data` refresh, or a 4xx such as a 401, is returned as it is, because
+#' the source has answered.
 #'
 #' A stale result is never stored, so the next call tries the source again.
 #' An expired entry stays in the store until a refresh replaces it, a call

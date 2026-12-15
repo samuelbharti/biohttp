@@ -446,7 +446,7 @@ drop_blank_elements <- function(x) {
 #' @param ttl Seconds a cached success stays fresh. `NULL`, the default, means
 #'   the configured lifetime from `BIOHTTP_CACHE_TTL`. See [cached()].
 #' @param stale Whether an expired success is returned, with status `stale`,
-#'   when its refresh fails. See [cached()].
+#'   when its refresh meets an outage. See [cached()].
 #' @param curl_options An optional named list of curl options, passed to
 #'   [httr2::req_options()]. See [req_defaults()].
 #'

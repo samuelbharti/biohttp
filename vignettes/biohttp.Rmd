@@ -374,8 +374,9 @@ the next read. The disk tier's `BIOHTTP_CACHE_DISK_TTL` still caps how long a
 file survives on disk, whatever the call asked for.
 
 With `stale = TRUE`, an entry past its time is kept, and the call tries the
-source again. If that refresh fails, the old data comes back with status
-`stale`, and `detail` says how old it is and why the refresh failed:
+source again. If that refresh meets an outage (no response, a 5xx, a timeout,
+a rate limit, or an open breaker), the old data comes back with status `stale`,
+and `detail` says how old it is and why the refresh failed:
 
 ```{r}
 key <- cache_key("demo", "GET /panel")
@@ -387,8 +388,8 @@ res$status
 res$data
 ```
 
-A refresh that answers `no_data` is returned as it is: the source has said it
-has nothing now, so the old copy is out of date.
+A refresh that answers `no_data`, or a 4xx such as a 401, is returned as it
+is: the source has answered, so the old copy is out of date.
 
 Set `BIOHTTP_CACHE_SALT` if you enable the disk tier. Without it a shared cache
 directory can collide across app versions, and it leaks which queries were run

@@ -42,7 +42,7 @@ response. See \code{\link[=redact_secrets]{redact_secrets()}}.}
 the configured lifetime from \code{BIOHTTP_CACHE_TTL}. See \code{\link[=cached]{cached()}}.}
 
 \item{stale}{Whether an expired success is returned, with status \code{stale},
-when its refresh fails. See \code{\link[=cached]{cached()}}.}
+when its refresh meets an outage. See \code{\link[=cached]{cached()}}.}
 
 \item{curl_options}{An optional named list of curl options, passed to
 \code{\link[httr2:req_options]{httr2::req_options()}}. See \code{\link[=req_defaults]{req_defaults()}}.}

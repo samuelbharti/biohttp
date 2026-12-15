@@ -38,8 +38,9 @@ its whole retry budget on requests that never had a chance.
   such a pause has held for the ceiling, the next call goes out to see
   whether the host is back, and a success clears the pause (#58).
 * `stale`, an argument of `cached()` and every wrapper. With `stale = TRUE`,
-  an expired success comes back with status `stale` when its refresh fails,
-  and `detail` says how old it is and why the refresh failed.
+  an expired success comes back with status `stale` when its refresh meets
+  an outage (no response, a 5xx, a timeout, a rate limit, or an open
+  breaker), and `detail` says how old it is and why the refresh failed.
 * `post_form()` and `post_form_many()`, for an endpoint that takes a form
   body, such as NCBI E-utilities with an ID list too long for a URL.
 * `graphql_error()` gains `partial`. With `partial = TRUE`, a response that

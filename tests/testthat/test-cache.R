@@ -515,7 +515,7 @@ test_that("without stale an expired entry is dropped and the failure returned", 
   cache_reset()
 })
 
-test_that("a no_data refresh is returned, not covered with the old copy", {
+test_that("an answer from the source is returned, not covered with the old copy", {
   cache_reset()
   now <- 1000
   testthat::local_mocked_bindings(cache_now = function() now)
@@ -525,6 +525,12 @@ test_that("a no_data refresh is returned, not covered with the old copy", {
   now <- now + 10
   res <- cached(key, function() status_no_data(source = "s"), stale = TRUE)
   expect_identical(res$status, "no_data")
+  # A 401 for a revoked token is an answer too.
+  res <- cached(key, function() status_error("s", http = 401L), stale = TRUE)
+  expect_identical(res$status, "error")
+  # A 503 is an outage.
+  res <- cached(key, function() status_error("s", http = 503L), stale = TRUE)
+  expect_identical(res$status, "stale")
   cache_reset()
 })
 
