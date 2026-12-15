@@ -54,6 +54,25 @@ test_that("one failure in a batch does not take the others down", {
   )
 })
 
+test_that("a 204 in a batch is no_data, not an unreadable body", {
+  breaker_reset()
+  httr2::local_mocked_responses(function(req) {
+    if (grepl("empty", req$url, fixed = TRUE)) {
+      return(httr2::response(status_code = 204))
+    }
+    json_batch_response('{"ok":true}')
+  })
+  reqs <- batch_reqs(paste0("https://mock.test/", c("full", "empty")))
+
+  res <- perform_many(reqs, "S")
+
+  expect_identical(
+    vapply(res, function(r) r$status, character(1)),
+    c("ok", "no_data")
+  )
+  expect_identical(res[[2]]$http, 204L)
+})
+
 test_that("a batch classifies through the same code path as perform", {
   # The three failure classes are the reason this package exists. Two copies of
   # them is how the four app-local layers drifted apart, so the batched path

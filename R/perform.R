@@ -141,6 +141,16 @@ classify_result <- function(
       retry_after = httr2::resp_retry_after(resp)
     ))
   }
+  if (!httr2::resp_has_body(resp)) {
+    # A 204, or a 200 with nothing in it. The source answered and had nothing
+    # to send, which is no_data. Reading the body would raise, and the result
+    # would come back as an error (#55).
+    return(status_no_data(
+      source = source,
+      http = http,
+      detail = paste0(source, " returned HTTP ", http, " with no body")
+    ))
+  }
   body <- tryCatch(read_body(resp), error = function(e) e)
   if (inherits(body, "condition")) {
     # A 2xx whose body is not what we expected: an HTML error page, a proxy

@@ -32,6 +32,24 @@ test_that("perform classifies non-2xx responses onto the enum", {
   expect_identical(perform(req, "S")$status, "error")
 })
 
+test_that("a 2xx with no body is no_data, from both readers", {
+  breaker_reset()
+  req <- req_defaults(httr2::request("https://mock.test/x"))
+
+  httr2::local_mocked_responses(list(httr2::response(status_code = 204)))
+  res <- perform(req, "S")
+  expect_identical(res$status, "no_data")
+  expect_identical(res$http, 204L)
+  expect_match(res$detail, "HTTP 204 with no body", fixed = TRUE)
+
+  httr2::local_mocked_responses(list(httr2::response(status_code = 200)))
+  res <- perform_text(req, "S")
+  expect_identical(res$status, "no_data")
+  expect_identical(res$http, 200L)
+  # The host answered, so the breaker stays closed.
+  expect_false(breaker_open("mock.test"))
+})
+
 test_that("perform never throws on a transport failure", {
   breaker_reset()
   testthat::local_mocked_bindings(
