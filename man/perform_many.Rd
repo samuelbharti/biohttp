@@ -70,7 +70,8 @@ A host with an open breaker is never dispatched to, and every one of its
 requests comes back \code{skipped}. But once a batch is in flight, a failure on the
 first request cannot short-circuit the rest, because they have already been
 sent. Transport failures within a batch are recorded, so they take effect on
-the next call rather than the current one.
+the next pass or the next call. When a pass opens the breaker, no further
+pass is sent, and each request keeps the result of its last attempt.
 }
 
 \section{Retry over failed indices, not the whole batch}{

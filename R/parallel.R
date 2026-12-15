@@ -65,7 +65,8 @@ group_by_host <- function(hosts) {
 #' requests comes back `skipped`. But once a batch is in flight, a failure on the
 #' first request cannot short-circuit the rest, because they have already been
 #' sent. Transport failures within a batch are recorded, so they take effect on
-#' the next call rather than the current one.
+#' the next pass or the next call. When a pass opens the breaker, no further
+#' pass is sent, and each request keeps the result of its last attempt.
 #'
 #' @section Retry over failed indices, not the whole batch:
 #' httr2 documents `req_retry()` as not firing under `req_perform_parallel()`,
@@ -166,13 +167,17 @@ perform_many_with <- function(
       # pass. A transport failure recorded during an earlier pass can still
       # open it before the next.
       if (breaker_open(host)) {
-        for (i in todo) {
-          out[[i]] <- status_skipped(
-            source = source,
-            detail = paste0(host, " breaker open")
-          )
+        # On the first pass nothing was sent, so each entry is skipped. On a
+        # later pass each entry keeps what its last attempt got, such as the
+        # timeouts that opened the breaker (#63).
+        if (pass == 1L) {
+          for (i in todo) {
+            out[[i]] <- status_skipped(
+              source = source,
+              detail = paste0(host, " breaker open")
+            )
+          }
         }
-        todo <- integer(0)
         break
       }
       # A no-op on the first pass, when nothing has recorded a pause yet.

@@ -112,6 +112,42 @@ test_that("a dropped connection is retried in a batch, as in one call", {
   ratelimit_reset()
 })
 
+test_that("a breaker opened by one pass keeps that pass's results (#63)", {
+  breaker_reset()
+  ratelimit_reset()
+  calls <- 0L
+  testthat::local_mocked_bindings(
+    req_perform_parallel = function(reqs, ...) {
+      calls <<- calls + 1L
+      lapply(reqs, function(req) simpleError("Timeout was reached"))
+    },
+    .package = "httr2"
+  )
+  # One timeout per request, enough of them to open the breaker in one pass.
+  urls <- paste0("https://mock.test/", seq_len(breaker_threshold()))
+  reqs <- lapply(urls, function(url) req_defaults(httr2::request(url)))
+
+  res <- perform_many_with(
+    reqs,
+    "S",
+    max_active = 6,
+    progress = FALSE,
+    read_body = read_json_body,
+    max_tries = 3,
+    base_pause = 0,
+    sleep = function(s) NULL
+  )
+
+  expect_identical(calls, 1L)
+  expect_true(breaker_open("mock.test"))
+  expect_identical(
+    unique(vapply(res, function(r) r$status, character(1))),
+    "timeout"
+  )
+  breaker_reset()
+  ratelimit_reset()
+})
+
 test_that("a 404 is a settled answer and is never retried", {
   breaker_reset()
   calls <- 0L
