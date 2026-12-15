@@ -10,7 +10,7 @@ abstract: >-
   as defaults.
 type: software
 version: 0.2.0
-date-released: "2026-08-06"
+date-released: "2026-12-15"
 # The concept DOI, which always resolves to the newest release. Cite this one
 # unless you specifically need to pin the version you used.
 doi: 10.5281/zenodo.21731864
