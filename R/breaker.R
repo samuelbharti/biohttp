@@ -43,11 +43,34 @@ MALFORMED_REPLY_CLASSES <- c(
 )
 
 is_malformed_reply <- function(cond) {
+  condition_has_class(cond, MALFORMED_REPLY_CLASSES)
+}
+
+# A failure that would only repeat: the host name does not resolve, the URL or
+# protocol is wrong, the certificate does not verify, or the server's reply is
+# one curl refuses. Retrying spends the backoff for the same answer, so neither
+# perform() nor the batched path retries one.
+NO_RETRY_FAILURE_CLASSES <- c(
+  MALFORMED_REPLY_CLASSES,
+  "curl_error_couldnt_resolve_host",
+  "curl_error_couldnt_resolve_proxy",
+  "curl_error_url_malformat",
+  "curl_error_unsupported_protocol",
+  "curl_error_peer_failed_verification"
+)
+
+is_retryable_failure <- function(cond) {
+  !condition_has_class(cond, NO_RETRY_FAILURE_CLASSES)
+}
+
+# Whether a condition, or any condition in its chain of parents, has one of
+# the classes.
+condition_has_class <- function(cond, classes) {
   for (depth in 1:10) {
     if (is.null(cond)) {
       return(FALSE)
     }
-    if (inherits(cond, MALFORMED_REPLY_CLASSES)) {
+    if (inherits(cond, classes)) {
       return(TRUE)
     }
     cond <- if (is.list(cond)) cond$parent else NULL

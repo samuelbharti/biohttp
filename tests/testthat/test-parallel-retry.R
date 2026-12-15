@@ -502,3 +502,40 @@ test_that("perform_many honors max_tries end to end, with a real tiny wait", {
   expect_identical(calls, 2L)
   ratelimit_reset()
 })
+
+test_that("a batch does not retry a reply curl refused", {
+  breaker_reset()
+  ratelimit_reset()
+  calls <- 0L
+  testthat::local_mocked_bindings(
+    req_perform_parallel = function(reqs, ...) {
+      calls <<- calls + 1L
+      lapply(reqs, function(req) {
+        rlang::error_cnd(
+          "httr2_failure",
+          message = "Failed to perform HTTP request.",
+          parent = rlang::error_cnd(
+            "curl_error_http2_stream",
+            message = "Stream error in the HTTP/2 framing layer"
+          )
+        )
+      })
+    },
+    .package = "httr2"
+  )
+  reqs <- list(req_defaults(httr2::request("https://mock.test/x")))
+
+  res <- perform_many_with(
+    reqs,
+    "S",
+    max_active = 6,
+    progress = FALSE,
+    read_body = read_json_body,
+    max_tries = 3,
+    sleep = function(s) stop("a reply curl refused is not retried")
+  )
+
+  expect_identical(calls, 1L)
+  expect_identical(res[[1]]$status, "error")
+  ratelimit_reset()
+})

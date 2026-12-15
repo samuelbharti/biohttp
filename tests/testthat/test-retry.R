@@ -45,6 +45,12 @@ app_process <- function() {
     )
   })
 
+  app$locals$always503 <- 0L
+  app$get("/always503", function(req, res) {
+    req$app$locals$always503 <- req$app$locals$always503 + 1L
+    res$set_status(503)$send_json(list(), auto_unbox = TRUE)
+  })
+
   app$locals$limited <- 0L
   app$get("/limited", function(req, res) {
     req$app$locals$limited <- req$app$locals$limited + 1L
@@ -67,7 +73,8 @@ app_process <- function() {
       list(
         flaky = req$app$locals$flaky,
         dead = req$app$locals$dead,
-        limited = req$app$locals$limited
+        limited = req$app$locals$limited,
+        always503 = req$app$locals$always503
       ),
       auto_unbox = TRUE
     )
@@ -107,22 +114,54 @@ test_that("a transient 503 is retried even though req_error is disarmed", {
 })
 
 test_that("a timeout is retried in a single call (#59)", {
+  # The server is busy with the first request for a second, so the retry has
+  # to wait longer than that.
+  withr::local_envvar(BIOHTTP_RETRY_BASE_PAUSE = "1.5")
   proc <- app_process()
   on.exit(try(proc$stop(), silent = TRUE), add = TRUE)
   breaker_reset()
   cache_reset()
 
+  transport_stats_reset()
   req <- req_defaults(
     httr2::request(proc$url("/slow")),
     max_tries = 2,
     timeout = 0.3
   )
-  expect_true(req$policies$retry_on_failure)
 
   res <- perform(req, "Slow")
 
   expect_identical(res$status, "ok")
   expect_equal(res$data$attempts, 2)
+  st <- transport_stats()
+  expect_identical(st$dispatched, 2L)
+  expect_identical(st$retried, 1L)
+  transport_stats_reset()
+})
+
+test_that("a call that keeps failing sends max_tries requests, no more", {
+  proc <- app_process()
+  on.exit(try(proc$stop(), silent = TRUE), add = TRUE)
+  breaker_reset()
+  cache_reset()
+  transport_stats_reset()
+
+  res <- perform(
+    req_defaults(
+      httr2::request(proc$url("/always503")),
+      max_tries = 2,
+      timeout = 10
+    ),
+    "Down"
+  )
+
+  expect_identical(res$http, 503L)
+  expect_equal(seen(proc)$always503, 2)
+  st <- transport_stats()
+  expect_identical(st$dispatched, 2L)
+  expect_identical(st$retried, 1L)
+  transport_stats_reset()
+  ratelimit_reset()
 })
 
 test_that("a Retry-After past the ceiling comes back at once (#58)", {

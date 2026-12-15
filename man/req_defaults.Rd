@@ -43,9 +43,13 @@ Timeout, bounded retry on transient failures, an attributable user agent, and
 optionally a throttle and headers.
 }
 \details{
-A retry covers a 429, the standard 5xx codes (see \code{\link[=is_transient]{is_transient()}}), and a
-request that got no response at all, such as a timeout or a dropped
-connection. The batched path in \code{\link[=perform_many]{perform_many()}} retries the same set.
+httr2 retries a 429 and the standard 5xx codes (see \code{\link[=is_transient]{is_transient()}}).
+\code{\link[=perform]{perform()}} and the batched path in \code{\link[=perform_many]{perform_many()}} also retry a request
+that got no response, such as a timeout or a dropped connection, within the
+same \code{max_tries}. A failure that would only repeat is not retried: a host
+name that does not resolve, a certificate that does not verify, or a reply
+curl refuses to read. The wait before such a retry starts at
+\code{BIOHTTP_RETRY_BASE_PAUSE} seconds, 2 by default, and doubles each time.
 
 A response whose \code{Retry-After} asks for more than
 \code{BIOHTTP_RATELIMIT_MAX_PAUSE} seconds (60 by default) is not retried, since

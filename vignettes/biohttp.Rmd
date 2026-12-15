@@ -203,9 +203,10 @@ post_form(
 
 `max_tries`, 3 by default, counts every attempt. A 429, a 500, 502, 503 or
 504, a timeout, and a dropped connection are retried. Any other answer is
-settled, and asking again would only spend the source's capacity. A single call
-retries inside httr2; a batch sends a further pass with only the entries that
-failed.
+settled, and asking again would only spend the source's capacity. A failure
+that would only repeat is not retried either: a host name that does not
+resolve, a certificate that does not verify, or a reply curl refuses to read.
+A batch sends a further pass with only the entries that failed.
 
 ### Rate limits
 

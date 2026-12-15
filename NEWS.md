@@ -89,7 +89,10 @@ its whole retry budget on requests that never had a chance.
 * A 2xx with no body, such as a 204, is `no_data`. It came back as an
   unreadable-body `error` (#55).
 * Single calls retry a timeout or a dropped connection, the same as the
-  batched path (#59).
+  batched path. Neither path retries a failure that would only repeat, such
+  as a host name that does not resolve or a reply curl refuses.
+  `BIOHTTP_RETRY_BASE_PAUSE`, 2 seconds by default, sets the first wait of
+  the backoff (#59).
 * A retry pass that met a breaker the previous pass opened turned every
   result into `skipped`. Each entry now keeps its last result (#63).
 * A 429 or 503 on the last batched pass, or with `max_tries = 1`, recorded no

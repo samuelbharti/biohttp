@@ -85,7 +85,13 @@ read_text_body <- function(resp) {
 # classes, the envelope construction) lives here once. Keeping the two entry
 # points as thin wrappers is the whole point of this package: two near-identical
 # copies is how the four app-local layers drifted apart in the first place.
-perform_with <- function(req, source, read_body, secret_query = NULL) {
+perform_with <- function(
+  req,
+  source,
+  read_body,
+  secret_query = NULL,
+  sleep = Sys.sleep
+) {
   host <- url_host(req$url)
   if (breaker_open(host)) {
     return(status_skipped(
@@ -111,25 +117,73 @@ perform_with <- function(req, source, read_body, secret_query = NULL) {
   # for the host being down. req_error() is disarmed in req_defaults(), so
   # req_perform() only throws on a genuine transport failure.
   #
-  # httr2 retries inside req_perform() and signals httr2_retry before each
-  # retry, which is the one place a single call's retries can be counted.
-  retries <- new.env(parent = emptyenv())
-  retries$n <- 0L
-  resp <- withCallingHandlers(
-    tryCatch(httr2::req_perform(req), error = function(e) e),
-    httr2_retry = function(cnd) retries$n <- retries$n + 1L
-  )
+  # httr2 retries a transient response itself. A failure with no response is
+  # retried here, so a timeout or a dropped connection gets another try and a
+  # failure that would only repeat, such as an unknown host, does not (#59).
+  # Each try spends from the same max_tries.
+  tries <- retry_max_tries(req)
+  sent <- 0L
+  repeat {
+    attempt <- perform_once(req)
+    sent <- sent + attempt$sent
+    resp <- attempt$resp
+    retry <- inherits(resp, "condition") &&
+      is_retryable_failure(resp) &&
+      sent < tries
+    if (!retry) {
+      break
+    }
+    sleep(failure_backoff(sent))
+    req <- httr2::req_retry(
+      req,
+      max_tries = tries - sent,
+      is_transient = retry_is_transient
+    )
+  }
   res <- classify_result(resp, source, host, read_body, secrets)
   transport_stats_record(
     host,
-    dispatched = 1L + retries$n,
-    retried = retries$n,
+    dispatched = sent,
+    retried = sent - 1L,
     rate_limited = identical(res$status, "rate_limited")
   )
   if (asked_to_slow_down(res)) {
     ratelimit_record(host, retry_after = res$retry_after)
   }
   res
+}
+
+# One req_perform() call, with httr2's own retries inside it, and how many
+# requests it sent. httr2 signals httr2_fetch with that number once it is done.
+# Without the signal, as under a mocked response, each httr2_retry stands for
+# one request after the first.
+perform_once <- function(req) {
+  count <- new.env(parent = emptyenv())
+  count$fetched <- NA_integer_
+  count$retries <- 0L
+  resp <- withCallingHandlers(
+    tryCatch(httr2::req_perform(req), error = function(e) e),
+    httr2_retry = function(cnd) count$retries <- count$retries + 1L,
+    httr2_fetch = function(cnd) count$fetched <- as.integer(cnd$n)
+  )
+  sent <- if (is.na(count$fetched)) count$retries + 1L else count$fetched
+  list(resp = resp, sent = max(1L, sent))
+}
+
+# The max_tries req_defaults() gave the request, read from httr2's retry
+# policy. A request with no policy gets one try.
+retry_max_tries <- function(req) {
+  tries <- suppressWarnings(as.integer(req$policies$retry_max_tries))
+  if (length(tries) != 1L || is.na(tries) || tries < 1L) 1L else tries
+}
+
+# The wait before trying a failed request again: the same exponential backoff
+# the batched path uses, kept under the pause ceiling.
+failure_backoff <- function(attempt, base_pause = retry_base_pause()) {
+  min(
+    base_pause * 2^(attempt - 1) * stats::runif(1, 0.8, 1.2),
+    ratelimit_max_pause()
+  )
 }
 
 # Turn the outcome of a performed request into an envelope, and record what that

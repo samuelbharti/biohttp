@@ -17,6 +17,12 @@ ratelimit_default_pause <- function() {
   env_num("BIOHTTP_RATELIMIT_DEFAULT_PAUSE", 5)
 }
 
+# The first wait of the exponential backoff, for a retry the source gave no
+# Retry-After for. It doubles with each try.
+retry_base_pause <- function() {
+  env_num("BIOHTTP_RETRY_BASE_PAUSE", 2)
+}
+
 # The longest pause a call waits out by itself. A source can send
 # Retry-After: 3600, and in a Shiny app an hour of sleep is an hour of a
 # frozen session. Past this the call returns rate_limited at once, with the

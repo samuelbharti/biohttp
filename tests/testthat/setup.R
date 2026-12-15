@@ -12,6 +12,8 @@ withr::local_envvar(
   # A 429 with no Retry-After records this pause for the next call to the
   # host. The default of 5 seconds would make the suite slow for no gain.
   BIOHTTP_RATELIMIT_DEFAULT_PAUSE = "0.01",
+  # The same for the backoff before retrying a failure.
+  BIOHTTP_RETRY_BASE_PAUSE = "0.01",
   .local_envir = teardown_env()
 )
 

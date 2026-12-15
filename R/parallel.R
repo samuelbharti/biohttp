@@ -73,9 +73,11 @@ group_by_host <- function(hosts) {
 #' so this function drives its own: a pass after the first re-sends only the
 #' requests that came back `rate_limited`, `timeout`, a 5xx, or with no
 #' response at all. A settled answer (`ok`, `no_data`, any other 4xx) is never
-#' retried. Before a retry pass, the host's recorded pause is honored (see
-#' [ratelimit_wait()]), set from that pass's `Retry-After` when a 429 or 503
-#' sent one, or an exponential backoff otherwise. A 429 or 503 on the last
+#' retried, and neither is a failure that would only repeat, such as a host
+#' name that does not resolve. Before a retry pass, the host's recorded pause
+#' is honored (see [ratelimit_wait()]), set from that pass's `Retry-After`
+#' when a 429 or 503 sent one, or an exponential backoff otherwise, starting
+#' at `BIOHTTP_RETRY_BASE_PAUSE` seconds (2 by default). A 429 or 503 on the last
 #' pass also records a pause, so the next call to the same host waits it out.
 #' [transport_stats()] shows what a call actually dispatched.
 #'
@@ -153,7 +155,7 @@ perform_many_with <- function(
   read_body,
   secret_query = NULL,
   max_tries = 1L,
-  base_pause = 2,
+  base_pause = retry_base_pause(),
   sleep = Sys.sleep
 ) {
   out <- vector("list", length(reqs))
@@ -236,7 +238,19 @@ perform_many_with <- function(
           logical(1)
         ))
       )
-      retryable <- vapply(results, is_retryable_envelope, logical(1))
+      # A failure with no response is retried unless it would only repeat,
+      # the same rule perform() follows. See is_retryable_failure().
+      retryable <- vapply(
+        seq_along(todo),
+        function(k) {
+          if (inherits(resps[[k]], "condition")) {
+            is_retryable_failure(resps[[k]])
+          } else {
+            is_retryable_envelope(results[[k]])
+          }
+        },
+        logical(1)
+      )
       if (pass >= max_tries || !any(retryable)) {
         # No pass follows, but the next call to this host would go out at
         # once. A 429 or a 503 asked for a pause, so the ledger keeps it for
@@ -259,10 +273,7 @@ perform_many_with <- function(
       if (!is.finite(pause) || pause <= 0) {
         # Only a wait the source asked for can end the batch at the ceiling,
         # so the backoff stays under it.
-        pause <- min(
-          base_pause * 2^(pass - 1) * stats::runif(1, 0.8, 1.2),
-          ratelimit_max_pause()
-        )
+        pause <- failure_backoff(pass, base_pause)
       }
       ratelimit_record(host, retry_after = pause)
       todo <- todo[retryable]
@@ -274,9 +285,10 @@ perform_many_with <- function(
 # rate_limited and timeout are always worth another try. A 5xx classifies as
 # "error" with the code preserved in $http, so the retryable ones are named
 # explicitly here, matching is_transient() in request.R. An error with no HTTP
-# code is a transport failure, such as a dropped connection, which
-# req_defaults() also retries (#59). Any other 4xx is a settled answer (a 404
-# is no_data, not this) and is never retried.
+# code is a transport failure, such as a dropped connection, which perform()
+# also retries (#59). The batch loop checks the condition first, so a failure
+# that would only repeat never reaches this. Any other 4xx is a settled answer
+# (a 404 is no_data, not this) and is never retried.
 is_retryable_envelope <- function(r) {
   r$status %in%
     c("rate_limited", "timeout") ||

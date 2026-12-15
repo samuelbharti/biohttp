@@ -404,7 +404,7 @@ test_that("perform and perform_text share one core", {
   expect_true(is.function(perform_with))
   expect_identical(
     names(formals(perform_with)),
-    c("req", "source", "read_body", "secret_query")
+    c("req", "source", "read_body", "secret_query", "sleep")
   )
 })
 
@@ -521,4 +521,59 @@ test_that("an error body that echoes a header token is redacted", {
     "dummy-token-for-tests",
     fixed = TRUE
   )
+})
+
+test_that("a dropped connection is retried in a single call, an unknown host is not", {
+  breaker_reset()
+  ratelimit_reset()
+  transport_stats_reset()
+  calls <- 0L
+  failure <- NULL
+  testthat::local_mocked_bindings(
+    req_perform = function(req, ...) {
+      calls <<- calls + 1L
+      if (calls == 1L || !is.null(failure)) {
+        rlang::abort(
+          "Failed to perform HTTP request.",
+          class = c("httr2_failure", "httr2_error"),
+          parent = failure %||%
+            rlang::error_cnd(
+              "curl_error_recv_error",
+              message = "Connection reset by peer"
+            )
+        )
+      }
+      json_response('{"ok":true}')
+    },
+    .package = "httr2"
+  )
+  req <- req_defaults(httr2::request("https://mock.test/x"), max_tries = 3)
+  slept <- numeric()
+
+  res <- perform_with(
+    req,
+    "S",
+    read_json_body,
+    sleep = function(s) slept <<- c(slept, s)
+  )
+  expect_identical(res$status, "ok")
+  expect_identical(calls, 2L)
+  expect_length(slept, 1L)
+  expect_identical(transport_stats()$dispatched, 2L)
+
+  calls <- 0L
+  failure <- rlang::error_cnd(
+    "curl_error_couldnt_resolve_host",
+    message = "Could not resolve host: mock.test"
+  )
+  res <- perform_with(
+    req,
+    "S",
+    read_json_body,
+    sleep = function(s) stop("an unknown host is not retried")
+  )
+  expect_identical(res$status, "error")
+  expect_identical(calls, 1L)
+  transport_stats_reset()
+  breaker_reset()
 })
