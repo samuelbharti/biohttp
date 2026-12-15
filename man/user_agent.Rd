@@ -6,16 +6,18 @@
 \usage{
 user_agent(
   identity = env_chr("BIOHTTP_CALLER_IDENTITY", "biohttp"),
-  version = as.character(getNamespaceVersion("biohttp")),
+  version = env_chr("BIOHTTP_CALLER_VERSION", ""),
   url = env_chr("BIOHTTP_CONTACT_URL", ""),
   email = env_chr("BIOHTTP_CONTACT_EMAIL", "")
 )
 }
 \arguments{
 \item{identity}{The calling application's name. Defaults to
-\code{BIOHTTP_CALLER_IDENTITY}, then to \code{"biohttp"}.}
+\code{BIOHTTP_CALLER_IDENTITY}. \code{"biohttp"}, the fallback, sends the biohttp
+token alone.}
 
-\item{version}{The calling application's version.}
+\item{version}{The calling application's version. Defaults to
+\code{BIOHTTP_CALLER_VERSION}. Left off the caller's token when blank.}
 
 \item{url}{A URL an operator can look up, usually the app's repository.
 Defaults to \code{BIOHTTP_CONTACT_URL}.}
@@ -31,10 +33,15 @@ Public sources ask callers to identify themselves. A caller identity plus a
 contact route let a source operator reach you before they rate-limit you.
 }
 \details{
-The package deliberately does not ship an identity of its own. A consumer
-passes its own, or sets \code{BIOHTTP_CALLER_IDENTITY}, \code{BIOHTTP_CONTACT_URL}, and
-\code{BIOHTTP_CONTACT_EMAIL} so a hosted deployment can set them without touching
-code.
+A consumer passes its own name, or sets \code{BIOHTTP_CALLER_IDENTITY},
+\code{BIOHTTP_CALLER_VERSION}, \code{BIOHTTP_CONTACT_URL}, and \code{BIOHTTP_CONTACT_EMAIL}
+so a hosted deployment can set them without touching code.
+
+The string names the caller first and biohttp second, as two product
+tokens: \verb{my-shiny-app/1.2.0 biohttp/0.2.0 (+url; mailto:email)}. The caller's
+token carries a version only when one is known, so a log never shows an app
+version that does not exist. With no caller identity, only the biohttp
+token is sent.
 }
 \examples{
 user_agent("my-shiny-app", "1.2.0", email = "ops@example.org")

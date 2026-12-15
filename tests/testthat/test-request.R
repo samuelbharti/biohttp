@@ -1,14 +1,38 @@
+own_token <- function() {
+  paste0("biohttp/", getNamespaceVersion("biohttp"))
+}
+
 test_that("the user agent carries an identity and a contact route", {
   ua <- user_agent("app-under-test", "1.2.0", email = "ops@example.org")
-  expect_match(ua, "app-under-test/1.2.0", fixed = TRUE)
-  expect_match(ua, "mailto:ops@example.org", fixed = TRUE)
+  expect_identical(
+    ua,
+    paste0("app-under-test/1.2.0 ", own_token(), " (mailto:ops@example.org)")
+  )
 })
 
 test_that("the user agent omits a contact route rather than print it empty", {
   ua <- user_agent("app-under-test", "1.2.0", url = "", email = "")
-  expect_identical(ua, "app-under-test/1.2.0")
+  expect_identical(ua, paste0("app-under-test/1.2.0 ", own_token()))
   expect_no_match(ua, "mailto:")
   expect_no_match(ua, "()", fixed = TRUE)
+})
+
+test_that("a caller with no version is not given biohttp's (#62)", {
+  expect_identical(
+    user_agent("my-shiny-app"),
+    paste0("my-shiny-app ", own_token())
+  )
+
+  withr::local_envvar(
+    BIOHTTP_CALLER_IDENTITY = "from-env",
+    BIOHTTP_CALLER_VERSION = "3.1.0"
+  )
+  expect_identical(user_agent(), paste0("from-env/3.1.0 ", own_token()))
+})
+
+test_that("with no caller identity, only the biohttp token is sent", {
+  expect_identical(user_agent(), own_token())
+  expect_identical(user_agent("biohttp", "9.9.9"), own_token())
 })
 
 test_that("the user agent reads the environment when nothing is passed", {
@@ -109,4 +133,59 @@ test_that("a throttle realm defaults to the request's own host", {
     throttle = list(capacity = 5, fill_time_s = 60)
   )
   expect_match(req$policies$throttle_realm, "one.test")
+})
+
+test_that("curl_options reach the request and are part of the cache key", {
+  req <- req_defaults(
+    httr2::request("https://h.test"),
+    curl_options = list(http_version = 2L)
+  )
+  expect_identical(req$options$http_version, 2L)
+
+  breaker_reset()
+  cache_reset()
+  seen <- list()
+  httr2::local_mocked_responses(function(req) {
+    version <- req$options$http_version
+    seen[[length(seen) + 1L]] <<- if (is.null(version)) NA else version
+    httr2::response(
+      status_code = 200,
+      headers = list(`content-type` = "application/json"),
+      body = charToRaw('{"a":1}')
+    )
+  })
+
+  get_json(
+    "https://h.test",
+    path = "x",
+    source = "S",
+    curl_options = list(http_version = 2L)
+  )
+  # The same options: served from the entry the first call stored.
+  get_json(
+    "https://h.test",
+    path = "x",
+    source = "S",
+    curl_options = list(http_version = 2L)
+  )
+  expect_identical(seen, list(2L))
+  # No options: a different entry, since an option can change the answer.
+  get_json("https://h.test", path = "x", source = "S")
+  expect_identical(seen, list(2L, NA))
+  seen <- list()
+
+  get_text_many(
+    "https://h.test",
+    path = c("a", "b"),
+    source = "S",
+    curl_options = list(http_version = 2L)
+  )
+  post_json(
+    "https://h.test/q",
+    body = list(q = 1),
+    source = "S",
+    curl_options = list(http_version = 2L)
+  )
+  expect_identical(seen, list(2L, 2L, 2L))
+  cache_reset()
 })

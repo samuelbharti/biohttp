@@ -8,14 +8,21 @@
 #' Public sources ask callers to identify themselves. A caller identity plus a
 #' contact route let a source operator reach you before they rate-limit you.
 #'
-#' The package deliberately does not ship an identity of its own. A consumer
-#' passes its own, or sets `BIOHTTP_CALLER_IDENTITY`, `BIOHTTP_CONTACT_URL`, and
-#' `BIOHTTP_CONTACT_EMAIL` so a hosted deployment can set them without touching
-#' code.
+#' A consumer passes its own name, or sets `BIOHTTP_CALLER_IDENTITY`,
+#' `BIOHTTP_CALLER_VERSION`, `BIOHTTP_CONTACT_URL`, and `BIOHTTP_CONTACT_EMAIL`
+#' so a hosted deployment can set them without touching code.
+#'
+#' The string names the caller first and biohttp second, as two product
+#' tokens: `my-shiny-app/1.2.0 biohttp/0.2.0 (+url; mailto:email)`. The caller's
+#' token carries a version only when one is known, so a log never shows an app
+#' version that does not exist. With no caller identity, only the biohttp
+#' token is sent.
 #'
 #' @param identity The calling application's name. Defaults to
-#'   `BIOHTTP_CALLER_IDENTITY`, then to `"biohttp"`.
-#' @param version The calling application's version.
+#'   `BIOHTTP_CALLER_IDENTITY`. `"biohttp"`, the fallback, sends the biohttp
+#'   token alone.
+#' @param version The calling application's version. Defaults to
+#'   `BIOHTTP_CALLER_VERSION`. Left off the caller's token when blank.
 #' @param url A URL an operator can look up, usually the app's repository.
 #'   Defaults to `BIOHTTP_CONTACT_URL`.
 #' @param email A contact address. Defaults to `BIOHTTP_CONTACT_EMAIL`. Left out
@@ -30,18 +37,36 @@
 #' @export
 user_agent <- function(
   identity = env_chr("BIOHTTP_CALLER_IDENTITY", "biohttp"),
-  version = as.character(getNamespaceVersion("biohttp")),
+  version = env_chr("BIOHTTP_CALLER_VERSION", ""),
   url = env_chr("BIOHTTP_CONTACT_URL", ""),
   email = env_chr("BIOHTTP_CONTACT_EMAIL", "")
 ) {
+  # biohttp's own version used to fill in for a caller that gave none, so
+  # user_agent("my-shiny-app") sent the version of biohttp as the app's (#62).
+  own <- paste0("biohttp/", getNamespaceVersion("biohttp"))
+  caller <- if (is_blank(identity) || identical(identity, "biohttp")) {
+    NULL
+  } else if (is_blank(version)) {
+    identity
+  } else {
+    paste0(identity, "/", version)
+  }
+  products <- paste(c(caller, own), collapse = " ")
   parts <- c(
-    if (nzchar(url)) paste0("+", url),
-    if (nzchar(email)) paste0("mailto:", email)
+    if (!is_blank(url)) paste0("+", url),
+    if (!is_blank(email)) paste0("mailto:", email)
   )
   if (length(parts) == 0) {
-    return(sprintf("%s/%s", identity, version))
+    return(products)
   }
-  sprintf("%s/%s (%s)", identity, version, paste(parts, collapse = "; "))
+  sprintf("%s (%s)", products, paste(parts, collapse = "; "))
+}
+
+# is_transient(), less a response that asks for a wait past the ceiling. httr2
+# sleeps the full Retry-After before its next try, so retrying that response
+# would hold the call for as long as the source asked (#58).
+retry_is_transient <- function(resp) {
+  is_transient(resp) && !pause_too_long(httr2::resp_retry_after(resp))
 }
 
 # Indirection so req_defaults() can default its `user_agent` argument without
@@ -73,6 +98,19 @@ is_transient <- function(resp) {
 #' Timeout, bounded retry on transient failures, an attributable user agent, and
 #' optionally a throttle and headers.
 #'
+#' httr2 retries a 429 and the standard 5xx codes (see [is_transient()]).
+#' [perform()] and the batched path in [perform_many()] also retry a request
+#' that got no response, such as a timeout or a dropped connection, within the
+#' same `max_tries`. A failure that would only repeat is not retried: a host
+#' name that does not resolve, a certificate that does not verify, or a reply
+#' curl refuses to read. The wait before such a retry starts at
+#' `BIOHTTP_RETRY_BASE_PAUSE` seconds, 2 by default, and doubles each time.
+#'
+#' A response whose `Retry-After` asks for more than
+#' `BIOHTTP_RATELIMIT_MAX_PAUSE` seconds (60 by default) is not retried, since
+#' httr2 would sleep that whole wait first. It comes back at once, and the
+#' envelope carries the requested wait in `retry_after`.
+#'
 #' `req_error()` is disarmed here on purpose. httr2 would otherwise raise on a
 #' non-2xx, and this package normalizes every outcome into an envelope instead,
 #' so [perform()] needs the response object rather than a condition.
@@ -89,6 +127,10 @@ is_transient <- function(resp) {
 #'   httr2 token buckets are per process, so a realm keyed on the host gives one
 #'   honest bucket per host. Defaults to the request's own host.
 #' @param user_agent The User-Agent string. See [user_agent()].
+#' @param curl_options An optional named list of curl options, passed to
+#'   [httr2::req_options()]. A host whose replies HTTP/2 refuses can be asked
+#'   for HTTP/1.1 with `list(http_version = 2L)`. The wrappers put them in the
+#'   cache key, since some options, such as `range`, change the answer.
 #'
 #' @return The request, with the options applied.
 #'
@@ -108,13 +150,17 @@ req_defaults <- function(
   max_tries = 3,
   headers = NULL,
   throttle = NULL,
-  user_agent = default_user_agent()
+  user_agent = default_user_agent(),
+  curl_options = NULL
 ) {
   req <- httr2::req_timeout(req, timeout)
+  # httr2 retries transient responses. A failure with no response is retried
+  # by perform() and the batched path, which can tell a timeout from a failure
+  # that would only repeat. httr2's retry_on_failure retries both (#59).
   req <- httr2::req_retry(
     req,
     max_tries = max_tries,
-    is_transient = is_transient
+    is_transient = retry_is_transient
   )
   # Do not let httr2 raise on an HTTP error; perform() normalizes it instead.
   req <- httr2::req_error(req, is_error = function(resp) FALSE)
@@ -126,6 +172,9 @@ req_defaults <- function(
       fill_time_s = throttle$fill_time_s %||% 1,
       realm = throttle$realm %||% url_host(req$url)
     )
+  }
+  if (length(curl_options) > 0) {
+    req <- do.call(httr2::req_options, c(list(req), curl_options))
   }
   if (!is.null(headers) && length(headers) > 0) {
     req <- do.call(

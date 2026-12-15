@@ -10,7 +10,8 @@ req_defaults(
   max_tries = 3,
   headers = NULL,
   throttle = NULL,
-  user_agent = default_user_agent()
+  user_agent = default_user_agent(),
+  curl_options = NULL
 )
 }
 \arguments{
@@ -27,6 +28,11 @@ httr2 token buckets are per process, so a realm keyed on the host gives one
 honest bucket per host. Defaults to the request's own host.}
 
 \item{user_agent}{The User-Agent string. See \code{\link[=user_agent]{user_agent()}}.}
+
+\item{curl_options}{An optional named list of curl options, passed to
+\code{\link[httr2:req_options]{httr2::req_options()}}. A host whose replies HTTP/2 refuses can be asked
+for HTTP/1.1 with \code{list(http_version = 2L)}. The wrappers put them in the
+cache key, since some options, such as \code{range}, change the answer.}
 }
 \value{
 The request, with the options applied.
@@ -36,6 +42,19 @@ Timeout, bounded retry on transient failures, an attributable user agent, and
 optionally a throttle and headers.
 }
 \details{
+httr2 retries a 429 and the standard 5xx codes (see \code{\link[=is_transient]{is_transient()}}).
+\code{\link[=perform]{perform()}} and the batched path in \code{\link[=perform_many]{perform_many()}} also retry a request
+that got no response, such as a timeout or a dropped connection, within the
+same \code{max_tries}. A failure that would only repeat is not retried: a host
+name that does not resolve, a certificate that does not verify, or a reply
+curl refuses to read. The wait before such a retry starts at
+\code{BIOHTTP_RETRY_BASE_PAUSE} seconds, 2 by default, and doubles each time.
+
+A response whose \code{Retry-After} asks for more than
+\code{BIOHTTP_RATELIMIT_MAX_PAUSE} seconds (60 by default) is not retried, since
+httr2 would sleep that whole wait first. It comes back at once, and the
+envelope carries the requested wait in \code{retry_after}.
+
 \code{req_error()} is disarmed here on purpose. httr2 would otherwise raise on a
 non-2xx, and this package normalizes every outcome into an envelope instead,
 so \code{\link[=perform]{perform()}} needs the response object rather than a condition.

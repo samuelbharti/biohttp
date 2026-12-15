@@ -43,7 +43,7 @@ res$data$symbol
 
 ## What comes back
 
-Every call returns the same eight fields.
+Every call returns the same nine fields.
 
 | Field | What it holds |
 | --- | --- |
@@ -54,11 +54,16 @@ Every call returns the same eight fields.
 | `source` | The label you passed, used in the message. |
 | `error` | One sentence fit to show a user. Never technical. |
 | `detail` | The technical cause, for a log. Never shown to a user. |
+| `retry_after` | Seconds the source asked you to wait, or `NA`. |
 | `ts` | When the envelope was built. |
 
 The `error` and `detail` split is deliberate. Render `error` in the interface,
 write `detail` to the log, and a stack trace never reaches a user while the log
 never loses one.
+
+For a 4xx or a 5xx, `detail` keeps what the service said about it, cut to 300
+characters. A 400 from g:Profiler reads `g:Profiler returned HTTP 400: Invalid
+organism: Hsapiens`, which tells you what to fix in the request.
 
 ### The seven statuses
 
@@ -158,6 +163,51 @@ any(grepl("a-real-token", capture.output(print(req)), fixed = TRUE))
 The wrappers take `headers` too, and fold them into the cache key, so two
 callers with different tokens never share a cached response.
 
+### Identify your app
+
+Public sources ask callers to say who they are, so an operator can reach you
+before they block you. Set `BIOHTTP_CALLER_IDENTITY`, `BIOHTTP_CALLER_VERSION`,
+`BIOHTTP_CONTACT_URL`, and `BIOHTTP_CONTACT_EMAIL`, and every request carries
+them. biohttp adds its own name and version after yours:
+
+```{r}
+user_agent("my-shiny-app", "1.2.0", email = "ops@example.org")
+```
+
+### Query values and forms
+
+A query value with several elements goes out as one comma-separated parameter,
+the form MyGene.info and UniProt take for `fields`. Blank values are dropped.
+
+```{r, eval = FALSE}
+get_json(
+  "https://mygene.info/v3",
+  path = "gene/672",
+  query = list(fields = c("symbol", "name", "summary")),
+  source = "MyGene"
+)
+```
+
+For an endpoint that takes a form body, such as NCBI E-utilities with an ID
+list too long for a URL, use `post_form()`. Fields follow the same rules.
+
+```{r, eval = FALSE}
+post_form(
+  "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi",
+  body = list(db = "gene", id = c("672", "7157"), retmode = "json"),
+  source = "NCBI"
+)
+```
+
+### Retries
+
+`max_tries`, 3 by default, counts every attempt. A 429, a 500, 502, 503 or
+504, a timeout, and a dropped connection are retried. Any other answer is
+settled, and asking again would only spend the source's capacity. A failure
+that would only repeat is not retried either: a host name that does not
+resolve, a certificate that does not verify, or a reply curl refuses to read.
+A batch sends a further pass with only the entries that failed.
+
 ### Rate limits
 
 The package supplies the mechanism; you supply the numbers, because only you
@@ -170,6 +220,26 @@ get_json(
   source = "Example",
   throttle = list(capacity = 10, fill_time_s = 60)
 )
+```
+
+When a source answers 429 or 503 anyway, biohttp records a pause for its host:
+the `Retry-After` the response sent, or 5 seconds without one
+(`BIOHTTP_RATELIMIT_DEFAULT_PAUSE`). The next call to that host waits it out,
+single or batched.
+
+A pause longer than `BIOHTTP_RATELIMIT_MAX_PAUSE`, 60 seconds by default, is
+not waited out. The call returns `rate_limited` at once, with the wait in
+`retry_after`, so a `Retry-After: 3600` cannot freeze a Shiny session for an
+hour. Once such a pause has held for 60 seconds, the next call goes out to see
+whether the host is back: a success clears the pause, and another 429 or 503
+sets a new one. Inside that minute, nothing is sent:
+
+```{r}
+ratelimit_record("example.org", retry_after = 600)
+res <- get_json("https://example.org/v1", path = "lookup", source = "Example")
+res$status
+round(res$retry_after)
+ratelimit_reset()
 ```
 
 ## Asking many questions at once
@@ -195,8 +265,20 @@ vapply(res, function(r) r$status, character(1))
 ```
 
 Results come back **in the order you asked**, so you can zip them onto your
-inputs by position. `post_json_many()` is the same idea for a JSON or GraphQL
-endpoint.
+inputs by position. `post_json_many()` and `post_form_many()` are the same idea
+for a JSON, GraphQL, or form endpoint.
+
+The batch has one request per entry in the longer of `path` and `queries`, and
+a length-1 one of either is used for every request. A set of flat files that
+differ only by path needs no queries:
+
+```{r, eval = FALSE}
+get_text_many(
+  "https://search.clinicalgenome.org",
+  path = c("kb/gene-validity/download", "kb/dosage/download"),
+  source = "ClinGen"
+)
+```
 
 The part that pays is the cache. Entries already held are served without a
 request, and only the rest go out. Ask for fifty genes when forty are warm and
@@ -243,6 +325,16 @@ is broken, but it is *up*, and taking it out of rotation would turn a partial
 outage into a total one. This is the rule a hand-rolled breaker most often gets
 wrong, and a large part of why the package exists.
 
+A reply that curl refuses to read counts as an answer too. InterPro, for one,
+sends a 204 with a `Content-Length` header, which HTTP/2 does not allow, and the
+call fails with a framing error even though the host answered. That call comes
+back `error` without counting against `www.ebi.ac.uk`, and its `detail` names
+the fix: `curl_options = list(http_version = 2L)` asks for HTTP/1.1, where the
+same reply reads as `no_data`.
+
+Inside a batch, a pass that opens the breaker ends the batch. Each entry keeps
+the result of its last attempt.
+
 ## Caching
 
 Successes are cached. Failures never are.
@@ -281,6 +373,24 @@ alone for everything else. An entry past its time is a miss and is dropped on
 the next read. The disk tier's `BIOHTTP_CACHE_DISK_TTL` still caps how long a
 file survives on disk, whatever the call asked for.
 
+With `stale = TRUE`, an entry past its time is kept, and the call tries the
+source again. If that refresh meets an outage (no response, a 5xx, a timeout,
+a rate limit, or an open breaker), the old data comes back with status `stale`,
+and `detail` says how old it is and why the refresh failed:
+
+```{r}
+key <- cache_key("demo", "GET /panel")
+invisible(cached(key, function() status_ok(data = "v1"), ttl = 0.1))
+Sys.sleep(0.2)
+
+res <- cached(key, function() status_timeout(source = "demo"), stale = TRUE)
+res$status
+res$data
+```
+
+A refresh that answers `no_data`, or a 4xx such as a 401, is returned as it
+is: the source has answered, so the old copy is out of date.
+
 Set `BIOHTTP_CACHE_SALT` if you enable the disk tier. Without it a shared cache
 directory can collide across app versions, and it leaks which queries were run
 to anyone able to probe it.
@@ -310,6 +420,48 @@ if (!is.null(bad)) {
   return(bad)
 }
 ```
+
+A response can carry data and errors together. Ask gnomAD for two genes under
+two aliases, one of them unknown, and it answers HTTP 200 with the known gene
+under its alias, `null` under the other, and `"Gene not found"` in `errors`.
+With `partial = TRUE`, `graphql_error()` lets that response through.
+
+`graphql_field_errors()` lists the errors, each with the `path` of the field
+that failed when the service sends one. gnomAD leaves `path` out, so there the
+`null` alias is what tells you which gene failed.
+
+```{r}
+# A service that follows the spec names the failed field in `path`.
+res <- status_ok(data = list(
+  data = list(g1 = list(gene_id = "ENSG00000012048"), g2 = NULL),
+  errors = list(list(message = "Gene not found", path = list("g2")))
+))
+graphql_error(res, "API", partial = TRUE)
+graphql_field_errors(res)
+```
+
+## Transport counts
+
+`transport_stats()` counts, per host, the requests sent, how many of those were
+retries, how many came back rate limited, and how many calls the cache answered:
+
+```{r}
+transport_stats_reset()
+ok_json <- function(req) {
+  httr2::response(
+    status_code = 200,
+    headers = list(`content-type` = "application/json"),
+    body = charToRaw("{}")
+  )
+}
+invisible(httr2::with_mocked_responses(ok_json, {
+  get_json("https://mygene.info/v3", path = "gene/7157", source = "MyGene")
+  get_json("https://mygene.info/v3", path = "gene/7157", source = "MyGene")
+}))
+transport_stats()
+```
+
+Reset it before a run to see what that run cost.
 
 ## Migrating an existing app
 
@@ -343,6 +495,11 @@ Retry is the exception. Mocking replaces the transport *below* the retry loop,
 so a mocked 503 arrives exactly once no matter what `max_tries` says. If you
 need to test retry, run a real local server with `webfakes`, the way
 `tests/testthat/test-retry.R` does.
+
+A mocked 429 or 503 records a pause for the host, 5 seconds when the response
+has no `Retry-After`, and the next call to that host waits it out. Call
+`ratelimit_reset()` between tests, or set `BIOHTTP_RATELIMIT_DEFAULT_PAUSE` to
+a small value such as `"0.01"` in your test setup.
 
 Worth asserting in your own suite, because these are the things that quietly
 regress:

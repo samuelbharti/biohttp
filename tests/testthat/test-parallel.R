@@ -54,6 +54,25 @@ test_that("one failure in a batch does not take the others down", {
   )
 })
 
+test_that("a 204 in a batch is no_data, not an unreadable body", {
+  breaker_reset()
+  httr2::local_mocked_responses(function(req) {
+    if (grepl("empty", req$url, fixed = TRUE)) {
+      return(httr2::response(status_code = 204))
+    }
+    json_batch_response('{"ok":true}')
+  })
+  reqs <- batch_reqs(paste0("https://mock.test/", c("full", "empty")))
+
+  res <- perform_many(reqs, "S")
+
+  expect_identical(
+    vapply(res, function(r) r$status, character(1)),
+    c("ok", "no_data")
+  )
+  expect_identical(res[[2]]$http, 204L)
+})
+
 test_that("a batch classifies through the same code path as perform", {
   # The three failure classes are the reason this package exists. Two copies of
   # them is how the four app-local layers drifted apart, so the batched path
@@ -61,7 +80,7 @@ test_that("a batch classifies through the same code path as perform", {
   expect_true(is.function(classify_result))
   expect_identical(
     names(formals(classify_result)),
-    c("resp", "source", "host", "read_body", "secret_query")
+    c("resp", "source", "host", "read_body", "secrets")
   )
 })
 
@@ -341,6 +360,69 @@ test_that("get_text_many fetches several flat files over a real socket", {
   expect_identical(res[[2]]$data, "gene,copies\nTP53,2\n")
 })
 
+test_that("a batch that varies only the path needs no queries (#60)", {
+  breaker_reset()
+  cache_reset()
+  httr2::local_mocked_responses(function(req) {
+    httr2::response(
+      status_code = 200,
+      body = charToRaw(paste0(basename(req$url), "\n"))
+    )
+  })
+
+  res <- get_text_many(
+    "https://mock.test",
+    path = c("a.tsv", "b.tsv"),
+    source = "S"
+  )
+
+  expect_identical(
+    vapply(res, function(r) r$data, character(1)),
+    c("a.tsv\n", "b.tsv\n")
+  )
+  cache_reset()
+})
+
+test_that("an empty queries list is an empty batch, whatever the path", {
+  breaker_reset()
+  cache_reset()
+  httr2::local_mocked_responses(function(req) stop("nothing may be sent"))
+  genes <- character(0)
+
+  res <- get_json_many(
+    "https://mock.test",
+    path = "query",
+    queries = lapply(genes, function(g) list(q = g)),
+    source = "S"
+  )
+  expect_identical(res, list())
+  expect_identical(
+    get_text_many("https://mock.test", path = "a.tsv", queries = list()),
+    list()
+  )
+})
+
+test_that("a length-1 queries is used for every path (#60)", {
+  breaker_reset()
+  cache_reset()
+  httr2::local_mocked_responses(function(req) {
+    json_batch_response(paste0('{"url":"', req$url, '"}'))
+  })
+
+  res <- get_json_many(
+    "https://mock.test",
+    path = c("a", "b"),
+    queries = list(list(species = "human")),
+    source = "S"
+  )
+
+  expect_identical(
+    vapply(res, function(r) r$data$url, character(1)),
+    c("https://mock.test/a?species=human", "https://mock.test/b?species=human")
+  )
+  cache_reset()
+})
+
 test_that("get_text_many and get_text share cache entries both ways", {
   # Same rule as the JSON pair. A bulk file is the most expensive thing this
   # package fetches, so a batch that could not see what a single call warmed
@@ -440,6 +522,8 @@ test_that("path is recycled across queries, or matched one to one", {
 })
 
 test_that("a path vector of the wrong length is an error, not a recycle", {
+  # The batch takes its length from the longer of the two, so the shorter one
+  # is named in the error.
   expect_error(
     get_json_many(
       "https://mock.test",
@@ -447,6 +531,6 @@ test_that("a path vector of the wrong length is an error, not a recycle", {
       list(list(q = "A"), list(q = "B")),
       source = "S"
     ),
-    "must be length 1 or 2"
+    "`queries` .* length 1 or 3, not 2"
   )
 })

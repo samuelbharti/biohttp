@@ -15,7 +15,9 @@ post_json_many(
   max_active = 6,
   progress = FALSE,
   secret_query = NULL,
-  ttl = NULL
+  ttl = NULL,
+  stale = FALSE,
+  curl_options = NULL
 )
 }
 \arguments{
@@ -30,8 +32,8 @@ message. For example \code{"MyGene"}.}
 \item{timeout}{Seconds before a request is abandoned.}
 
 \item{max_tries}{Total attempts, including the first. A retry pass
-re-sends only the entries that came back \code{rate_limited}, \code{timeout}, or
-a 5xx, honoring \code{Retry-After} between passes. See the retry section on
+re-sends only the entries that came back \code{rate_limited}, \code{timeout}, a
+5xx, or with no response, honoring \code{Retry-After} between passes. See the retry section on
 \code{\link[=perform_many]{perform_many()}}.}
 
 \item{headers}{A named list of headers, all marked sensitive.}
@@ -49,6 +51,12 @@ every request in the batch at dispatch. See \code{\link[=redact_secrets]{redact_
 \item{ttl}{Seconds a cached success stays fresh, applied to every entry in
 the batch. \code{NULL}, the default, means the configured lifetime from
 \code{BIOHTTP_CACHE_TTL}. See \code{\link[=cached]{cached()}}.}
+
+\item{stale}{Whether an expired success is returned, with status \code{stale},
+for each entry whose refresh meets an outage. See \code{\link[=cached]{cached()}}.}
+
+\item{curl_options}{An optional named list of curl options, passed to
+\code{\link[httr2:req_options]{httr2::req_options()}}. See \code{\link[=req_defaults]{req_defaults()}}.}
 }
 \value{
 A list of envelopes, the same length and order as \code{bodies}.

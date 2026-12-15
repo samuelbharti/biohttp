@@ -59,3 +59,31 @@ test_that("env_flag only reads an unambiguous yes as true", {
   expect_false(env_flag("BIOHTTP_TEST_FLAG"))
   expect_true(env_flag("BIOHTTP_TEST_FLAG", default = TRUE))
 })
+
+test_that("pluck_at steps into an array by position", {
+  body <- list(hits = list(list(symbol = "BRCA1"), list(symbol = "BRCA2")))
+
+  expect_identical(pluck_at(body, "hits", 1, "symbol"), "BRCA1")
+  expect_identical(pluck_at(body, "hits", 2L, "symbol"), "BRCA2")
+  # Past the end, at zero, and into an empty array all fall back.
+  expect_identical(
+    pluck_at(body, "hits", 3, "symbol", default = "none"),
+    "none"
+  )
+  expect_identical(
+    pluck_at(body, "hits", 0, "symbol", default = "none"),
+    "none"
+  )
+  expect_identical(
+    pluck_at(list(hits = list()), "hits", 1, default = "none"),
+    "none"
+  )
+  # Inside an object a number is a name, the way NCBI keys a result by ID.
+  esummary <- list(
+    result = list(uids = list("672"), `672` = list(name = "BRCA1"))
+  )
+  expect_identical(pluck_at(esummary, "result", 672L, "name"), "BRCA1")
+  expect_identical(pluck_at(esummary, "result", 1, default = "none"), "none")
+  # A path passed as one vector still works.
+  expect_identical(pluck_at(body, c("hits")), body$hits)
+})

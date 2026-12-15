@@ -179,10 +179,24 @@ http_error_message <- function(
 #' if (!is.null(bad)) return(bad)
 #' ```
 #'
+#' The error messages go in `detail`, joined with `"; "`.
+#'
+#' @section Partial data:
+#' A GraphQL response can carry data and errors together: when one field
+#' fails, the others still resolve, and the failed one is `null` in `data`
+#' with an entry in `errors`. The GraphQL spec has that entry name the field
+#' in `path`, though not every service sends one. gnomAD answers an aliased
+#' batch query that names one unknown gene this way, without a `path`. With
+#' `partial = TRUE`, a response whose `data` is not `null` passes, and
+#' [graphql_field_errors()] lists the fields that failed. Only a response with
+#' no `data` at all is an error.
+#'
 #' @param res An envelope from [post_json()] or [perform()].
 #' @param source A friendly label for the service.
+#' @param partial Whether a response that carries data next to its errors
+#'   passes. `FALSE` by default, so any error fails the call.
 #'
-#' @return The failing envelope, or `NULL` when the call genuinely succeeded.
+#' @return The failing envelope, or `NULL` when the call succeeded.
 #'
 #' @examples
 #' clean <- status_ok(data = list(data = list(gene = "BRCA1")), source = "G")
@@ -191,18 +205,92 @@ http_error_message <- function(
 #' queried <- status_ok(data = list(errors = list(list(message = "bad"))))
 #' graphql_error(queried, "G")$status
 #'
+#' # One alias failed, the other answered. A service that follows the spec
+#' # names the failed field in `path`.
+#' mixed <- status_ok(data = list(
+#'   data = list(g1 = list(id = "ENSG00000012048"), g2 = NULL),
+#'   errors = list(list(message = "Gene not found", path = list("g2")))
+#' ))
+#' graphql_error(mixed, "G")$detail
+#' graphql_error(mixed, "G", partial = TRUE)
+#'
 #' @export
-graphql_error <- function(res, source = "API") {
+graphql_error <- function(res, source = "API", partial = FALSE) {
   if (!isTRUE(res$ok)) {
     return(res)
   }
-  if (!is.null(res$data$errors)) {
-    return(status_error(
-      source = source,
-      http = res$http,
-      error = paste0(source, " returned a query error."),
-      detail = "graphql errors array present"
+  body <- res[["data"]]
+  errors <- if (is.list(body)) body[["errors"]] else NULL
+  if (length(errors) == 0L) {
+    return(NULL)
+  }
+  if (isTRUE(partial) && !is.null(body[["data"]])) {
+    return(NULL)
+  }
+  messages <- graphql_field_errors(res)$message
+  messages <- messages[!is.na(messages)]
+  status_error(
+    source = source,
+    http = res$http,
+    error = paste0(source, " returned a query error."),
+    detail = truncate_text(paste0(
+      "graphql errors: ",
+      if (length(messages)) paste(messages, collapse = "; ") else "no message"
+    ))
+  )
+}
+
+#' List the field errors of a GraphQL response
+#'
+#' One row per entry in the response's `errors` array, so a caller can mark
+#' the fields, or the aliases, that failed while keeping the ones that
+#' answered. See the partial data section of [graphql_error()].
+#'
+#' @param res An envelope from [post_json()] or [perform()].
+#'
+#' @return A data frame with one row per error and two character columns.
+#'   `message` is the error's message. `path` joins the error's path with
+#'   dots, such as `"g2"` or `"gene.variants.3"`, and is `NA` for an error
+#'   with no path, such as a syntax error or an error from a service that
+#'   leaves it out. Zero rows when there are no errors.
+#'
+#' @examples
+#' # A service that follows the spec names the failed field in `path`.
+#' res <- status_ok(data = list(
+#'   data = list(g1 = list(id = "ENSG00000012048"), g2 = NULL),
+#'   errors = list(list(message = "Gene not found", path = list("g2")))
+#' ))
+#' graphql_field_errors(res)
+#'
+#' @export
+graphql_field_errors <- function(res) {
+  body <- res[["data"]]
+  errors <- if (is.list(body)) body[["errors"]] else NULL
+  if (!is.list(errors) || length(errors) == 0L) {
+    return(data.frame(
+      message = character(),
+      path = character(),
+      stringsAsFactors = FALSE
     ))
   }
-  NULL
+  field <- function(e, name) if (is.list(e)) e[[name]] else NULL
+  data.frame(
+    message = vapply(
+      errors,
+      function(e) {
+        msg <- field(e, "message")
+        if (is.character(msg) && length(msg) == 1L) msg else NA_character_
+      },
+      character(1)
+    ),
+    path = vapply(
+      errors,
+      function(e) {
+        path <- unlist(field(e, "path"))
+        if (length(path)) paste(path, collapse = ".") else NA_character_
+      },
+      character(1)
+    ),
+    stringsAsFactors = FALSE
+  )
 }
