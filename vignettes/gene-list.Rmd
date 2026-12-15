@@ -1,0 +1,195 @@
+---
+title: "Annotate a gene list"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Annotate a gene list}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+```
+
+A list of gene symbols is the input a client sees most often. It comes out of
+a differential expression table, a clinical panel or a screen, and the next
+step needs an Entrez ID and a full name for each symbol. This article
+annotates such a list with [MyGene.info](https://mygene.info) and keeps one
+row per input, whatever happened to that input.
+
+The calls here reach the live service. Each chunk shows the output it printed
+when this article was written.
+
+## The input
+
+```{r, eval = FALSE}
+library(biohttp)
+
+symbols <- c("BRCA1", "TP53", "EGFR", "TP53", "p53", "NOTAGENE1")
+```
+
+The list has the problems real lists have. `TP53` appears twice, `p53` is an
+alias for TP53 and not a symbol, and `NOTAGENE1` matches nothing.
+
+## One request per symbol
+
+`get_json_many()` builds one GET per symbol, sends them as a batch and
+returns the results in the order you asked:
+
+```{r, eval = FALSE}
+lookup_symbols <- function(symbols) {
+  get_json_many(
+    "https://mygene.info/v3",
+    path = "query",
+    queries = lapply(symbols, function(s) {
+      list(
+        q = paste0("symbol:", s),
+        species = "human",
+        fields = "symbol,name,entrezgene",
+        size = 1
+      )
+    }),
+    source = "MyGene",
+    throttle = list(capacity = 10, fill_time_s = 1)
+  )
+}
+
+res <- lookup_symbols(symbols)
+vapply(res, function(r) r$status, character(1))
+#> [1] "ok" "ok" "ok" "ok" "ok" "ok"
+```
+
+The throttle holds the batch to 10 requests a second. Pick a rate the
+service is comfortable with, and keep it the same for every call to that
+host.
+
+All six results are `ok`, including the last two. MyGene.info answers a
+symbol it does not know with HTTP 200 and an empty `hits` list, so from the
+transport's side the request worked. Deciding that zero hits means "not
+found" is the client's job, because only the client knows how this service
+reports a miss.
+
+## One row per input
+
+Turn each envelope into a row, and give the row its own status:
+
+```{r, eval = FALSE}
+to_row <- function(query, res) {
+  hits <- if (res$ok) res$data$hits else list()
+  hit <- if (length(hits) > 0) hits[[1]] else list()
+  data.frame(
+    query = query,
+    status = if (res$ok && length(hits) == 0) "no_data" else res$status,
+    entrez = pluck_at(hit, "entrezgene", default = NA_character_),
+    name = pluck_at(hit, "name", default = NA_character_)
+  )
+}
+
+genes <- do.call(rbind, Map(to_row, symbols, res))
+rownames(genes) <- NULL
+genes
+#>       query  status entrez                             name
+#> 1     BRCA1      ok    672      BRCA1 DNA repair associated
+#> 2      TP53      ok   7157                tumor protein p53
+#> 3      EGFR      ok   1956 epidermal growth factor receptor
+#> 4      TP53      ok   7157                tumor protein p53
+#> 5       p53 no_data   <NA>                             <NA>
+#> 6 NOTAGENE1 no_data   <NA>                             <NA>
+```
+
+Six inputs give six rows, in input order. A failed request would show up the
+same way, as a row with `timeout`, `rate_limited`, `skipped` or `error` in
+its `status` column and `NA` in the rest. Because the table never gets shorter
+than the list, it can go straight back next to the input.
+
+## Repeats and reruns
+
+`transport_stats()` counts the requests that left the process:
+
+```{r, eval = FALSE}
+transport_stats_reset()
+res <- lookup_symbols(symbols)
+transport_stats()
+#>          host dispatched retried rate_limited
+#> 1 mygene.info          5       0            0
+```
+
+Six inputs went out as five requests. The two `TP53` entries ask the same
+question: the batch sends it once and gives the answer to both positions.
+
+Run the same lookup again in the same session and the count does not move:
+
+```{r, eval = FALSE}
+res <- lookup_symbols(symbols)
+transport_stats()
+#>          host dispatched retried rate_limited
+#> 1 mygene.info          5       0            0
+```
+
+Every answer came from the cache. The cache lives in memory and keeps an
+entry for 30 minutes by default. A list you will run again tomorrow needs the
+cache on disk, which [Run a long job that survives a restart](long-jobs.html)
+sets up.
+
+## Aliases
+
+`p53` found nothing because the query asked for `symbol:p53`. MyGene.info can
+also match aliases, and its batch endpoint takes many terms in one POST:
+
+```{r, eval = FALSE}
+res <- post_json(
+  "https://mygene.info/v3/query",
+  body = list(
+    q = c("BRCA1", "p53", "NOTAGENE1"),
+    scopes = "symbol,alias",
+    species = "human",
+    fields = "symbol,name,entrezgene"
+  ),
+  source = "MyGene"
+)
+
+hits <- res$data
+data.frame(
+  query = vapply(hits, function(h) h$query, character(1)),
+  symbol = vapply(hits, pluck_at, character(1), "symbol", default = NA_character_),
+  entrez = vapply(hits, pluck_at, character(1), "entrezgene", default = NA_character_)
+)
+#>       query symbol entrez
+#> 1     BRCA1  BRCA1    672
+#> 2       p53   TP53   7157
+#> 3 NOTAGENE1   <NA>   <NA>
+```
+
+Each entry carries the `query` it answers. Match on that field and not on
+position, because an alias can belong to more than one gene. Asked for `p21`,
+the same endpoint returned four entries, for NSG1, TCEAL1, CDKN1A and H3P16.
+
+## A long list in a few requests
+
+MyGene.info's documentation caps a batch at 1000 terms, so a list of 20,000
+symbols fits in 20 POSTs. `post_json_many()` sends them as one batch:
+
+```{r, eval = FALSE}
+chunks <- split(symbols, ceiling(seq_along(symbols) / 1000))
+
+res <- post_json_many(
+  "https://mygene.info/v3/query",
+  bodies = lapply(chunks, function(chunk) {
+    list(
+      q = chunk,
+      scopes = "symbol,alias",
+      species = "human",
+      fields = "symbol,name,entrezgene"
+    )
+  }),
+  source = "MyGene",
+  throttle = list(capacity = 2, fill_time_s = 1)
+)
+```
+
+The two approaches fail in different ways. A POST of 1000 terms comes back as
+one envelope, so a timeout loses the whole chunk and the retry sends the
+whole chunk again. One GET per symbol costs 1000 requests where the POST
+costs one, but each symbol fails, retries and caches on its own. For a list
+in the hundreds either is fine. For tens of thousands, chunked POSTs keep the
+load on the service low.

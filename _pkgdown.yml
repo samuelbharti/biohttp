@@ -30,12 +30,21 @@ authors:
 
 navbar:
   structure:
-    left: [intro, reference, news]
+    left: [intro, articles, reference, news]
     right: [github]
   components:
     github:
       icon: fab fa-github
       href: https://github.com/samuelbharti/biohttp
+
+articles:
+  - title: Use biohttp in a project
+    navbar: ~
+    contents:
+      - gene-list
+      - long-jobs
+      - ncbi-api-key
+      - python-and-javascript
 
 reference:
   - title: Make a call

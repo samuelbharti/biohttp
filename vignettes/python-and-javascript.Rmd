@@ -1,0 +1,226 @@
+---
+title: "Use biohttp from Python and JavaScript"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Use biohttp from Python and JavaScript}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+```
+
+biohttp is an R package, and there is no Python or JavaScript version of it.
+A pipeline written in Python, or a page written in JavaScript, can still use
+it in two ways: run the R part as a script, or put it behind a small web API.
+Both keep the envelope's `status` field, so the other language branches on
+the same values an R caller does.
+
+The examples call [MyGene.info](https://mygene.info). They were run when this
+article was written, and the output shown is what they printed.
+
+## From a Python pipeline
+
+The R side is a script that takes a file of gene symbols and writes a table
+with one row per symbol. Save it as `annotate.R`:
+
+```{r, eval = FALSE}
+# Usage: Rscript annotate.R symbols.txt genes.tsv
+library(biohttp)
+
+args <- commandArgs(trailingOnly = TRUE)
+symbols <- readLines(args[1])
+
+res <- get_json_many(
+  "https://mygene.info/v3",
+  path = "query",
+  queries = lapply(symbols, function(s) {
+    list(
+      q = paste0("symbol:", s),
+      species = "human",
+      fields = "symbol,name,entrezgene",
+      size = 1
+    )
+  }),
+  source = "MyGene",
+  throttle = list(capacity = 10, fill_time_s = 1)
+)
+
+to_row <- function(query, res) {
+  hits <- if (res$ok) res$data$hits else list()
+  hit <- if (length(hits) > 0) hits[[1]] else list()
+  data.frame(
+    query = query,
+    status = if (res$ok && length(hits) == 0) "no_data" else res$status,
+    entrez = pluck_at(hit, "entrezgene", default = NA_character_),
+    name = pluck_at(hit, "name", default = NA_character_)
+  )
+}
+
+genes <- do.call(rbind, Map(to_row, symbols, res))
+write.table(
+  genes, args[2],
+  sep = "\t", quote = FALSE, row.names = FALSE, na = ""
+)
+```
+
+The script exits with status 0 even when some lookups failed. A failed lookup
+is a row with its reason in `status`, and the Python side decides what to do
+with it.
+
+Python runs the script and reads the table with pandas:
+
+```python
+import os
+import subprocess
+
+import pandas as pd
+
+env = {
+    **os.environ,
+    "BIOHTTP_CACHE_DISK": "true",
+    "BIOHTTP_CACHE_DIR": os.path.abspath("cache"),
+    "BIOHTTP_CACHE_TTL": str(7 * 24 * 3600),
+}
+
+subprocess.run(
+    ["Rscript", "annotate.R", "symbols.txt", "genes.tsv"],
+    check=True,
+    env=env,
+)
+
+genes = pd.read_csv("genes.tsv", sep="\t", dtype={"entrez": "string"})
+print(genes)
+
+retry = genes[~genes["status"].isin(["ok", "no_data"])]
+print(f"{len(retry)} rows to retry")
+```
+
+With `BRCA1`, `TP53` and `NOTAGENE1` in `symbols.txt`, it printed:
+
+```
+       query   status entrez                         name
+0      BRCA1       ok    672  BRCA1 DNA repair associated
+1       TP53       ok   7157            tumor protein p53
+2  NOTAGENE1  no_data   <NA>                          NaN
+0 rows to retry
+```
+
+`check=True` raises only when R itself fails, for example when biohttp is
+not installed. The environment variables turn on the disk cache, so the next
+run of the pipeline answers the same symbols from disk. Each run starts a new
+R process, which is why the cache has to live on disk to be shared between
+runs.
+
+In a Snakemake workflow, the same script is a shell rule. Set the cache
+variables in the shell that starts Snakemake, and every rule sees them:
+
+```
+rule annotate:
+    input: "symbols.txt"
+    output: "genes.tsv"
+    shell: "Rscript scripts/annotate.R {input} {output}"
+```
+
+## From a JavaScript front end
+
+A browser cannot run R, so the R side becomes a small web API. This one uses
+[plumber](https://www.rplumber.io), which is a separate package and not a
+biohttp dependency. Save it as `api.R`:
+
+```{r, eval = FALSE}
+library(biohttp)
+
+#* Look up one human gene by symbol
+#* @param symbol A gene symbol, such as BRCA1
+#* @serializer unboxedJSON list(null = "null")
+#* @get /gene
+function(symbol) {
+  res <- get_json(
+    "https://mygene.info/v3",
+    path = "query",
+    query = list(
+      q = paste0("symbol:", symbol),
+      species = "human",
+      fields = "symbol,name,entrezgene",
+      size = 1
+    ),
+    source = "MyGene"
+  )
+  if (!res$ok) {
+    # The technical cause goes to the server log, never to the browser.
+    message(res$detail)
+  }
+  hits <- if (res$ok) res$data$hits else list()
+  list(
+    status = if (res$ok && length(hits) == 0) "no_data" else res$status,
+    message = res$error,
+    gene = if (length(hits) > 0) hits[[1]] else NULL
+  )
+}
+```
+
+Start it from R:
+
+```{r, eval = FALSE}
+plumber::pr_run(plumber::pr("api.R"), port = 8000)
+```
+
+The API answers HTTP 200 for every outcome and puts the outcome in `status`:
+
+```
+GET /gene?symbol=NOTAGENE1
+{"status":"no_data","message":null,"gene":null}
+```
+
+`message` is the envelope's `error` sentence, which is written for a person
+to read. The envelope's `detail` stays on the server. It can hold URLs and
+other internals. The API logs it and leaves it out of the reply. When
+MyGene.info could not be reached, the browser got this:
+
+```
+{"status":"error","message":"Could not reach MyGene. Check your connection.","gene":null}
+```
+
+and the server log got this:
+
+```
+Could not reach MyGene: Failed to perform HTTP request.
+Caused by error in `curl::curl_fetch_memory()`:
+! Could not resolve hostname [mygene.invalid]:
+Could not resolve host: mygene.invalid
+```
+
+On the JavaScript side, one `switch` covers every outcome:
+
+```js
+async function lookupGene(symbol) {
+  const url = `http://127.0.0.1:8000/gene?symbol=${encodeURIComponent(symbol)}`;
+  const out = await (await fetch(url)).json();
+
+  switch (out.status) {
+    case "ok":
+      return `${out.gene.symbol}: ${out.gene.name} (Entrez ${out.gene.entrezgene})`;
+    case "no_data":
+      return `No gene called ${symbol}.`;
+    default:
+      return out.message;
+  }
+}
+
+for (const symbol of ["BRCA1", "NOTAGENE1"]) {
+  console.log(await lookupGene(symbol));
+}
+```
+
+Run under Node.js as `client.mjs`, it printed:
+
+```
+BRCA1: BRCA1 DNA repair associated (Entrez 672)
+No gene called NOTAGENE1.
+```
+
+The `default` branch shows the sentence the API sent, so a timeout, a busy
+service and an unreachable host each get a message a user can read, and the
+front end needs no case of its own for them.
