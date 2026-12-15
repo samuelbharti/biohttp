@@ -248,11 +248,7 @@ error_body_excerpt <- function(resp, secret_query = NULL) {
   if (!nzchar(text)) {
     return(NULL)
   }
-  text <- redact_secrets(text, secret_query)
-  if (nchar(text) > ERROR_EXCERPT_CHARS) {
-    text <- paste0(substr(text, 1L, ERROR_EXCERPT_CHARS), "...")
-  }
-  text
+  truncate_text(redact_secrets(text, secret_query), ERROR_EXCERPT_CHARS)
 }
 
 looks_like_html <- function(resp, text) {

@@ -167,6 +167,67 @@ test_that("graphql_error catches a 200 body carrying an errors array", {
   expect_match(err$detail, "graphql")
 })
 
+gene_batch <- function() {
+  status_ok(
+    data = list(
+      data = list(g1 = list(id = "ENSG00000012048"), g2 = NULL),
+      errors = list(
+        list(message = "Gene not found", path = list("g2")),
+        list(message = "Variant not found", path = list("g1", "variants", 3L))
+      )
+    ),
+    source = "G"
+  )
+}
+
+test_that("graphql_error puts the messages in detail (#49)", {
+  err <- graphql_error(gene_batch(), "G")
+  expect_identical(err$status, "error")
+  expect_identical(
+    err$detail,
+    "graphql errors: Gene not found; Variant not found"
+  )
+})
+
+test_that("partial = TRUE passes data that came with field errors (#49)", {
+  expect_null(graphql_error(gene_batch(), "G", partial = TRUE))
+
+  # No data at all, such as a syntax error, still fails.
+  syntax <- status_ok(
+    data = list(data = NULL, errors = list(list(message = "Syntax Error"))),
+    source = "G"
+  )
+  expect_identical(graphql_error(syntax, "G", partial = TRUE)$status, "error")
+})
+
+test_that("an empty errors array is not an error", {
+  res <- status_ok(data = list(data = list(x = 1), errors = list()), "G")
+  expect_null(graphql_error(res, "G"))
+})
+
+test_that("graphql_field_errors lists each error with its path (#49)", {
+  errs <- graphql_field_errors(gene_batch())
+  expect_identical(
+    errs,
+    data.frame(
+      message = c("Gene not found", "Variant not found"),
+      path = c("g2", "g1.variants.3"),
+      stringsAsFactors = FALSE
+    )
+  )
+
+  no_path <- status_ok(data = list(errors = list(list(message = "bad"))))
+  expect_identical(graphql_field_errors(no_path)$path, NA_character_)
+
+  none <- graphql_field_errors(status_ok(data = list(data = list(x = 1))))
+  expect_identical(nrow(none), 0L)
+  expect_identical(names(none), c("message", "path"))
+
+  # A text body or a failed call has no errors array to read.
+  expect_identical(nrow(graphql_field_errors(status_ok(data = "a\tb"))), 0L)
+  expect_identical(nrow(graphql_field_errors(status_error("G"))), 0L)
+})
+
 test_that("graphql_error passes a transport failure straight through", {
   failed <- status_error(source = "G", http = 503L, detail = "G returned 503")
   expect_identical(graphql_error(failed, "G"), failed)

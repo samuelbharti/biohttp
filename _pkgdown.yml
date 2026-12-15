@@ -86,6 +86,7 @@ reference:
       - status_message
       - http_error_message
       - graphql_error
+      - graphql_field_errors
 
   - title: Credentials
     desc: >

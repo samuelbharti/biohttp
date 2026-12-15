@@ -4,15 +4,18 @@
 \alias{graphql_error}
 \title{Catch a GraphQL query error inside a 200}
 \usage{
-graphql_error(res, source = "API")
+graphql_error(res, source = "API", partial = FALSE)
 }
 \arguments{
 \item{res}{An envelope from \code{\link[=post_json]{post_json()}} or \code{\link[=perform]{perform()}}.}
 
 \item{source}{A friendly label for the service.}
+
+\item{partial}{Whether a response that carries data next to its errors
+passes. \code{FALSE} by default, so any error fails the call.}
 }
 \value{
-The failing envelope, or \code{NULL} when the call genuinely succeeded.
+The failing envelope, or \code{NULL} when the call succeeded.
 }
 \description{
 GraphQL reports query errors in the body of an HTTP 200, as a top-level
@@ -26,12 +29,33 @@ a GraphQL client collapses the two checks into one:
 bad <- graphql_error(res, "gnomAD")
 if (!is.null(bad)) return(bad)
 }\if{html}{\out{</div>}}
+
+The error messages go in \code{detail}, joined with \code{"; "}.
 }
+\section{Partial data}{
+
+A GraphQL response can carry data and errors together: when one field
+fails, the others still resolve, and the failed one is \code{null} in \code{data}
+with an entry in \code{errors} that names it in \code{path}. An aliased batch query
+that names one unknown gene comes back this way. With \code{partial = TRUE}, a
+response whose \code{data} is not \code{null} passes, and \code{\link[=graphql_field_errors]{graphql_field_errors()}}
+lists the fields that failed. Only a response with no \code{data} at all is an
+error.
+}
+
 \examples{
 clean <- status_ok(data = list(data = list(gene = "BRCA1")), source = "G")
 graphql_error(clean, "G")
 
 queried <- status_ok(data = list(errors = list(list(message = "bad"))))
 graphql_error(queried, "G")$status
+
+# One alias failed, the other answered.
+mixed <- status_ok(data = list(
+  data = list(g1 = list(id = "ENSG00000012048"), g2 = NULL),
+  errors = list(list(message = "Gene not found", path = list("g2")))
+))
+graphql_error(mixed, "G")$detail
+graphql_error(mixed, "G", partial = TRUE)
 
 }

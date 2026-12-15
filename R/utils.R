@@ -7,6 +7,12 @@
 
 `%||%` <- function(x, y) if (is.null(x)) y else x # nolint: object_name_linter.
 
+# Cut a string to n characters and end it with "..." when cut. Used for text a
+# service sent, which can be a whole HTML page.
+truncate_text <- function(text, n = 300L) {
+  if (nchar(text) > n) paste0(substr(text, 1L, n), "...") else text
+}
+
 #' Is a value blank
 #'
 #' TRUE for `NULL`, a zero-length value, `NA`, or a string that is empty once
