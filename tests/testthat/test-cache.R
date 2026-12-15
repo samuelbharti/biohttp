@@ -351,7 +351,7 @@ test_that("an unusable disk directory degrades to memory rather than failing", {
   )
   cache_reset()
 
-  expect_no_error(store <- suppressWarnings(cache()))
+  expect_message(store <- suppressWarnings(cache()), "memory only")
   expect_identical(class(store)[1], "cache_mem")
   cache_reset()
 })
@@ -372,10 +372,10 @@ test_that("a degraded cache still serves and stores in memory", {
     calls <<- calls + 1L
     status_ok(data = list(n = calls), source = "s")
   }
-  suppressWarnings({
+  suppressMessages(suppressWarnings({
     cached(key, fetch)
     cached(key, fetch)
-  })
+  }))
 
   expect_identical(calls, 1L)
   cache_reset()
@@ -456,4 +456,17 @@ test_that("a key never matches one stored under the 0.1.2 schema", {
     params = NULL
   ))
   expect_false(identical(cache_key("S", "GET https://example.org/x"), old_key))
+})
+
+test_that("the disk probe leaves an entry under the old fixed key alone", {
+  # The probe used one fixed key for every process, so processes sharing a
+  # directory removed each other's probe and fell back to memory (#48).
+  dir <- withr::local_tempdir()
+  withr::local_envvar(BIOHTTP_CACHE_DISK = "true", BIOHTTP_CACHE_DIR = dir)
+  shared <- cachem::cache_disk(dir = dir)
+  shared$set("biohttpprobe", "another process")
+
+  expect_false(is.null(disk_tier()))
+  expect_identical(shared$get("biohttpprobe"), "another process")
+  expect_setequal(shared$keys(), "biohttpprobe")
 })

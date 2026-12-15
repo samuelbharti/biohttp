@@ -76,12 +76,21 @@ disk_tier <- function() {
   if (is.null(disk)) {
     return(NULL)
   }
+  # The probe key is unique to this process and this moment. With one fixed
+  # key, processes sharing a directory removed each other's probe, and the
+  # loser ran on memory alone for the rest of its life (#48). A process id
+  # alone repeats across containers, hence the time. cachem keys are lowercase
+  # letters and numbers only, so no separator.
+  probe <- sprintf(
+    "biohttpprobe%d%.0f",
+    Sys.getpid(),
+    as.numeric(Sys.time()) * 1e6
+  )
   usable <- tryCatch(
     {
-      # cachem keys are lowercase letters and numbers only, so no separator.
-      disk$set("biohttpprobe", TRUE)
-      hit <- isTRUE(disk$get("biohttpprobe"))
-      disk$remove("biohttpprobe")
+      disk$set(probe, TRUE)
+      hit <- isTRUE(disk$get(probe))
+      disk$remove(probe)
       hit
     },
     error = function(e) FALSE,
@@ -117,7 +126,17 @@ build_cache <- function() {
   # memory-only rather than failing, which is what lets the same code run in a
   # container with no writable volume.
   disk <- disk_tier()
-  if (is.null(disk)) mem else cachem::cache_layered(mem, disk)
+  if (is.null(disk)) {
+    # Said once per store, so a process that stopped sharing the disk cache
+    # shows up in its log.
+    message(
+      "biohttp: the disk cache at ",
+      cache_dir(),
+      " could not be used, so this process caches in memory only."
+    )
+    return(mem)
+  }
+  cachem::cache_layered(mem, disk)
 }
 
 #' The cache store
