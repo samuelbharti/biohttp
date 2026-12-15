@@ -1,0 +1,156 @@
+---
+title: "Query NCBI with an API key"
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+library(biohttp)
+```
+
+NCBI E-utilities allows 3 requests a second without an API key and 10 with
+one. The key goes in the query string as `api_key=`, because E-utilities has
+no header for it. A key in a URL tends to end up where nobody meant to put
+it: in a printed request, in a cache key, and in an error message that
+quotes the URL it failed on. The `secret_query` argument keeps the key out of
+all three.
+
+Most calls here reach the live service and show the output they printed when
+this article was written. The last section runs offline.
+
+## Store the key
+
+Keep the key out of your scripts. Put it in your user or project
+`.Renviron`:
+
+```
+ENTREZ_KEY=your-key-here
+```
+
+This article reads `ENTREZ_KEY`, the same variable rentrez uses. One setting
+then serves both packages.
+
+## A summary function
+
+```{r, eval = FALSE}
+ncbi_gene_summary <- function(ids) {
+  key <- Sys.getenv("ENTREZ_KEY")
+  get_json(
+    "https://eutils.ncbi.nlm.nih.gov/entrez/eutils",
+    path = "esummary.fcgi",
+    query = list(
+      db = "gene",
+      id = paste(ids, collapse = ","),
+      retmode = "json",
+      tool = "my-pipeline",
+      email = "you@example.org"
+    ),
+    source = "NCBI",
+    throttle = list(capacity = if (nzchar(key)) 10 else 3, fill_time_s = 1),
+    secret_query = list(api_key = key)
+  )
+}
+```
+
+Three things in it are specific to NCBI:
+
+1. `tool` and `email` tell NCBI who is calling, so they can contact you if
+   your requests cause a problem. Put your own address in `email`.
+2. The throttle follows the key: 10 requests a second with one, 3 without.
+3. `secret_query` attaches the key just before the request is sent. An empty
+   `ENTREZ_KEY` is dropped, so the same function runs without a key at the
+   lower rate.
+
+## Read the result
+
+esummary takes a comma-separated list of IDs and answers with one entry per
+ID:
+
+```{r, eval = FALSE}
+res <- ncbi_gene_summary(c("672", "7157", "1956", "999999999"))
+res$status
+#> [1] "ok"
+
+result <- res$data$result
+genes <- do.call(rbind, lapply(unlist(result$uids), function(uid) {
+  g <- result[[uid]]
+  data.frame(
+    uid = uid,
+    symbol = pluck_at(g, "name", default = NA_character_),
+    chromosome = pluck_at(g, "chromosome", default = NA_character_),
+    error = pluck_at(g, "error", default = NA_character_)
+  )
+}))
+genes
+#>         uid symbol chromosome                       error
+#> 1       672  BRCA1         17                        <NA>
+#> 2      7157   TP53         17                        <NA>
+#> 3      1956   EGFR          7                        <NA>
+#> 4 999999999   <NA>       <NA> cannot get document summary
+```
+
+The call is `ok` because the request worked. The unknown ID comes back
+inside that answer, as an entry with an `error` field and no name. The client
+has to look at each entry. Keeping `error` as a column makes those
+rows easy to filter.
+
+## Many IDs
+
+NCBI asks for a POST once a request carries more than about 200 IDs. For a
+long vector of IDs in `ids`, send chunks of 200 as GETs. Each URL stays
+short, and `get_json_many()` sends the chunks as one batch under the same
+throttle:
+
+```{r, eval = FALSE}
+key <- Sys.getenv("ENTREZ_KEY")
+chunks <- split(ids, ceiling(seq_along(ids) / 200))
+
+res <- get_json_many(
+  "https://eutils.ncbi.nlm.nih.gov/entrez/eutils",
+  path = "esummary.fcgi",
+  queries = lapply(chunks, function(chunk) {
+    list(
+      db = "gene",
+      id = paste(chunk, collapse = ","),
+      retmode = "json",
+      tool = "my-pipeline",
+      email = "you@example.org"
+    )
+  }),
+  source = "NCBI",
+  throttle = list(capacity = if (nzchar(key)) 10 else 3, fill_time_s = 1),
+  secret_query = list(api_key = key)
+)
+```
+
+Because the cache key is built before the API key is attached, a call with a
+key and the same call without one share a cache entry. Adding a key to a pipeline
+that already ran does not throw away what it cached.
+
+## Where the key does not go
+
+When a request fails before any response arrives, curl's error message
+usually quotes the URL, and that URL holds the key. biohttp replaces the key
+in the `detail` field with `<redacted>`. This example fakes the failure and
+runs offline:
+
+```{r}
+breaker_reset()
+req <- req_defaults(
+  httr2::request("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi")
+)
+
+res <- httr2::with_mocked_responses(
+  function(req) stop("Could not connect to ", req$url),
+  perform(req, "NCBI", secret_query = list(api_key = "my+secret/key="))
+)
+
+res$error
+res$detail
+```
+
+The key holds `+`, `/` and `=`, which a URL carries percent-encoded.
+`redact_secrets()` matches both forms, so neither reaches a log.
+
+A key in the query string still reaches NCBI's own access logs. That is a
+property of the service, and a header is the better place for a key whenever
+a service offers one.

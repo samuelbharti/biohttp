@@ -1,0 +1,191 @@
+---
+title: "Run a long job that survives a restart"
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+```
+
+At 10 requests a second, a list of 20,000 gene symbols takes over half an
+hour. A laptop goes to sleep, a cluster job hits its time limit, or the
+network drops at 80 percent, and starting again from zero asks the service
+for 16,000 answers it already gave you. With the disk cache on, a rerun of
+the same script picks up where the last one stopped, because every answer it
+already has comes from disk.
+
+This article looks up gene coordinates in the
+[Ensembl REST API](https://rest.ensembl.org). The calls reach the live
+service, and each chunk shows the output it printed when this article was
+written.
+
+## Turn on the disk cache
+
+The cache reads its settings from environment variables. Set them before the
+first biohttp call in the session:
+
+```{r, eval = FALSE}
+Sys.setenv(
+  BIOHTTP_CACHE_DISK = "true",
+  BIOHTTP_CACHE_DIR = "cache/biohttp",
+  BIOHTTP_CACHE_SALT = "dna-repair-coords-v1",
+  BIOHTTP_CACHE_TTL = 7 * 24 * 3600
+)
+
+library(biohttp)
+```
+
+- `BIOHTTP_CACHE_DISK` adds a disk tier under the memory one.
+- `BIOHTTP_CACHE_DIR` says where. A relative path like this one resolves
+  against the folder R starts in, so run the script from the project folder
+  or give an absolute path.
+- `BIOHTTP_CACHE_SALT` goes into every cache key. Change it when your parsing
+  changes, and the old entries are never read again.
+- `BIOHTTP_CACHE_TTL` is how long an entry stays fresh. The default is 30
+  minutes, which is too short for a job you may restart tomorrow. The disk
+  tier also has `BIOHTTP_CACHE_DISK_TTL`, 7 days by default, as a ceiling
+  over any entry on disk.
+
+biohttp builds the store on the first call, with the settings in force at
+that moment. If you change them later in the same session, call
+`cache_reset()` and the next call builds a new store.
+
+You can also put the same variables in the project's `.Renviron`, or set
+them in the shell or the job script that starts R. Then every run picks them
+up without a line of code.
+
+## Ask in chunks
+
+The lookup function asks Ensembl for one symbol per request:
+
+```{r, eval = FALSE}
+ensembl_lookup <- function(symbols) {
+  get_json_many(
+    "https://rest.ensembl.org",
+    path = paste0("lookup/symbol/homo_sapiens/", symbols),
+    queries = rep(
+      list(list(`content-type` = "application/json")),
+      length(symbols)
+    ),
+    source = "Ensembl",
+    throttle = list(capacity = 10, fill_time_s = 1)
+  )
+}
+```
+
+Ensembl allows 15 requests a second on average, and the throttle keeps this
+job at 10. The query is the same for every symbol. It still needs one copy
+per symbol, because `get_json_many()` sizes the batch from `queries`.
+
+Each answer becomes a row:
+
+```{r, eval = FALSE}
+to_row <- function(symbol, res) {
+  status <- if (identical(res$http, 400L)) "no_data" else res$status
+  d <- if (res$ok) res$data else list()
+  data.frame(
+    symbol = symbol,
+    status = status,
+    gene_id = pluck_at(d, "id", default = NA_character_),
+    chrom = pluck_at(d, "seq_region_name", default = NA_character_),
+    start = pluck_at(d, "start", default = NA_integer_),
+    end = pluck_at(d, "end", default = NA_integer_)
+  )
+}
+```
+
+Ensembl answers a symbol it does not know with HTTP 400. biohttp reports a
+400 as `error`, because from the code alone a malformed request and an
+unknown name look the same. You know how this service behaves, so the client
+turns a 400 into `no_data`.
+
+The loop sends one chunk at a time and reports progress after each:
+
+```{r, eval = FALSE}
+symbols <- c(
+  "BRCA1", "BRCA2", "PALB2", "RAD51", "RAD51C", "RAD51D", "ATM", "ATR",
+  "CHEK1", "CHEK2", "TP53", "MLH1", "MSH2", "MSH6", "PMS2", "BRIP1",
+  "BARD1", "NBN", "MRE11", "RAD50", "XRCC1", "XRCC2", "XRCC3", "FANCA",
+  "FANCD2", "PARP1", "POLQ", "LIG4", "PRKDC", "NOTAGENE1"
+)
+
+chunks <- split(symbols, ceiling(seq_along(symbols) / 10))
+rows <- vector("list", length(chunks))
+for (i in seq_along(chunks)) {
+  res <- ensembl_lookup(chunks[[i]])
+  rows[[i]] <- do.call(rbind, Map(to_row, chunks[[i]], res))
+  message("chunk ", i, " of ", length(chunks), " done")
+}
+
+genes <- do.call(rbind, rows)
+rownames(genes) <- NULL
+tail(genes, 3)
+#>       symbol  status         gene_id chrom     start       end
+#> 28      LIG4      ok ENSG00000174405    13 108207439 108218373
+#> 29     PRKDC      ok ENSG00000253729     8  47772970  47960182
+#> 30 NOTAGENE1 no_data            <NA>  <NA>        NA        NA
+```
+
+Thirty symbols in chunks of 10 keeps the example short. For a list in the
+thousands, chunks of a few hundred give a progress line every so often
+without holding everything in one batch.
+
+## Restart
+
+Stop the job partway and run the same script again in a new R session. Every
+chunk that finished comes back from disk, and only the rest goes out.
+
+When this article was written, the first run was stopped after 20 of the 30
+symbols:
+
+```{r, eval = FALSE}
+transport_stats()
+#>               host dispatched retried rate_limited
+#> 1 rest.ensembl.org         20       0            0
+```
+
+The second run, in a fresh R session with all 30 symbols, sent 10:
+
+```{r, eval = FALSE}
+transport_stats()
+#>               host dispatched retried rate_limited
+#> 1 rest.ensembl.org         10       0            0
+```
+
+Nothing in the script tracks what was done. The cache is the record.
+
+## Failures stay out of the cache
+
+Only an `ok` answer is stored. A request that timed out or hit a busy server
+goes out again on the next run, which is what you want after a bad night on
+the network.
+
+The same rule means `NOTAGENE1` is asked again on every run, because
+Ensembl's 400 is not an `ok`. A list with many unknown symbols pays for them
+each time. Keep the misses from the first run and drop them from the input
+of the next.
+
+## Retry what is left
+
+Within one call, the batch already retries a `timeout`, a `rate_limited` and
+a 5xx, up to `max_tries` (3 by default), and waits between passes. Anything
+still failing after the loop has failed three times in a row. Send those
+again at the end, or in a later run:
+
+```{r, eval = FALSE}
+left <- genes$symbol[!genes$status %in% c("ok", "no_data")]
+if (length(left) > 0) {
+  again <- do.call(rbind, Map(to_row, left, ensembl_lookup(left)))
+  genes[match(again$symbol, genes$symbol), ] <- again
+}
+```
+
+`transport_stats()` shows how much of a run was retries. A large `retried`
+count with zero `rate_limited` points at a slow or failing service. A large
+`rate_limited` count means the throttle is set higher than the service
+allows.
+
+## Several workers
+
+Workers on one machine can share one cache folder, so an answer one worker
+fetched is a hit for the others. Give them all the same
+`BIOHTTP_CACHE_DIR` and the same `BIOHTTP_CACHE_SALT`.
