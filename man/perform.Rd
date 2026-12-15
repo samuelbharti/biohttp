@@ -27,11 +27,21 @@ its own.
 \details{
 Short-circuits to a \code{skipped} envelope without sending anything when the
 host's breaker is open. See \code{\link[=breaker_open]{breaker_open()}}.
+}
+\section{Rate limits}{
+
+Before sending, the call waits out any pause recorded for the host (see
+\code{\link[=ratelimit_wait]{ratelimit_wait()}}). A pause longer than \code{BIOHTTP_RATELIMIT_MAX_PAUSE} (60
+seconds by default) is not waited out: the call returns \code{rate_limited} at
+once, with the remaining wait in \code{retry_after}. A 429 or a 503 records a
+pause for the next call to the same host, from \code{Retry-After} when the
+response sent one.
 
 The request must have been through \code{\link[=req_defaults]{req_defaults()}}, which disarms httr2's
 error raising. Without that, \code{req_perform()} throws on a non-2xx and a
 perfectly reachable host is recorded as a transport failure.
 }
+
 \examples{
 breaker_reset()
 req <- req_defaults(httr2::request("https://mock.test/x"))

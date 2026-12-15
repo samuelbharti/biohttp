@@ -278,11 +278,6 @@ is_retryable_envelope <- function(r) {
       (is.na(r$http) || r$http %in% c(500L, 502L, 503L, 504L)))
 }
 
-# A 429, or a 503, which some sources send with a Retry-After of its own.
-asked_to_slow_down <- function(r) {
-  identical(r$status, "rate_limited") || isTRUE(r$http == 503L)
-}
-
 # The longest Retry-After among the envelopes, or NULL when none sent one, so
 # ratelimit_record() falls back to its default pause.
 longest_retry_after <- function(results) {

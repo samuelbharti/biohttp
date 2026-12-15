@@ -25,6 +25,14 @@
 #' Short-circuits to a `skipped` envelope without sending anything when the
 #' host's breaker is open. See [breaker_open()].
 #'
+#' @section Rate limits:
+#' Before sending, the call waits out any pause recorded for the host (see
+#' [ratelimit_wait()]). A pause longer than `BIOHTTP_RATELIMIT_MAX_PAUSE` (60
+#' seconds by default) is not waited out: the call returns `rate_limited` at
+#' once, with the remaining wait in `retry_after`. A 429 or a 503 records a
+#' pause for the next call to the same host, from `Retry-After` when the
+#' response sent one.
+#'
 #' The request must have been through [req_defaults()], which disarms httr2's
 #' error raising. Without that, `req_perform()` throws on a non-2xx and a
 #' perfectly reachable host is recorded as a transport failure.
@@ -80,6 +88,13 @@ perform_with <- function(req, source, read_body, secret_query = NULL) {
       detail = paste0(host, " breaker open")
     ))
   }
+  # The same pause a batch honors. Without it a single call went straight
+  # back to a host at the rate that had just hit its limit.
+  remaining <- ratelimit_remaining(host)
+  if (pause_too_long(remaining)) {
+    return(status_paused(source, host, remaining))
+  }
+  ratelimit_wait(host)
   # The secret goes on here, at dispatch, and nowhere earlier. Everything built
   # from the request before this point (the cache key, anything printable) sees
   # a URL with no credential in it. See R/secrets.R.
@@ -90,7 +105,11 @@ perform_with <- function(req, source, read_body, secret_query = NULL) {
   # for the host being down. req_error() is disarmed in req_defaults(), so
   # req_perform() only throws on a genuine transport failure.
   resp <- tryCatch(httr2::req_perform(req), error = function(e) e)
-  classify_result(resp, source, host, read_body, secret_query)
+  res <- classify_result(resp, source, host, read_body, secret_query)
+  if (asked_to_slow_down(res)) {
+    ratelimit_record(host, retry_after = res$retry_after)
+  }
+  res
 }
 
 # Turn the outcome of a performed request into an envelope, and record what that

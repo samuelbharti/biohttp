@@ -339,6 +339,11 @@ httr2::with_mocked_responses(
 )
 ```
 
+A mocked 429 or 503 records a pause for the host, 5 seconds when the response
+has no `Retry-After`, and the next call to that host waits it out. Call
+`ratelimit_reset()` between tests, or set `BIOHTTP_RATELIMIT_DEFAULT_PAUSE` to
+a small value such as `"0.01"` in your test setup.
+
 Retry is the exception. Mocking replaces the transport *below* the retry loop,
 so a mocked 503 arrives exactly once no matter what `max_tries` says. If you
 need to test retry, run a real local server with `webfakes`, the way

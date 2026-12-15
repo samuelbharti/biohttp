@@ -50,6 +50,52 @@ test_that("a 2xx with no body is no_data, from both readers", {
   expect_false(breaker_open("mock.test"))
 })
 
+test_that("a single call to a host paused past the ceiling sends nothing", {
+  breaker_reset()
+  ratelimit_reset()
+  ratelimit_record("mock.test", retry_after = 600)
+  httr2::local_mocked_responses(function(req) stop("nothing may be sent"))
+
+  res <- perform(req_defaults(httr2::request("https://mock.test/x")), "S")
+
+  expect_identical(res$status, "rate_limited")
+  expect_true(is.na(res$http))
+  expect_equal(res$retry_after, 600, tolerance = 1)
+  ratelimit_reset()
+})
+
+test_that("a 429 in a single call records a pause the next call waits out", {
+  breaker_reset()
+  ratelimit_reset()
+  httr2::local_mocked_responses(function(req) {
+    httr2::response(status_code = 429, headers = list(`Retry-After` = "30"))
+  })
+  req <- req_defaults(httr2::request("https://mock.test/x"), max_tries = 1)
+
+  expect_identical(perform(req, "S")$status, "rate_limited")
+  expect_equal(ratelimit_remaining("mock.test"), 30, tolerance = 1)
+
+  waited <- NULL
+  local_mocked_bindings(ratelimit_wait = function(host, ...) {
+    waited <<- ratelimit_remaining(host)
+    invisible(0)
+  })
+  perform(req, "S")
+  expect_equal(waited, 30, tolerance = 1)
+  ratelimit_reset()
+})
+
+test_that("a 500 in a single call records no pause", {
+  breaker_reset()
+  ratelimit_reset()
+  httr2::local_mocked_responses(list(httr2::response(status_code = 500)))
+  req <- req_defaults(httr2::request("https://mock.test/x"), max_tries = 1)
+
+  perform(req, "S")
+
+  expect_identical(ratelimit_remaining("mock.test"), 0)
+})
+
 test_that("perform never throws on a transport failure", {
   breaker_reset()
   testthat::local_mocked_bindings(

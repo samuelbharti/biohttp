@@ -13,6 +13,9 @@
 
 app_process <- function() {
   skip_if_not_installed("webfakes")
+  # Every server here is 127.0.0.1, so a pause one test records would hold up
+  # the next.
+  ratelimit_reset()
 
   app <- webfakes::new_app()
   app$locals$flaky <- 0L
@@ -136,6 +139,7 @@ test_that("a Retry-After past the ceiling comes back at once (#58)", {
   expect_equal(res$retry_after, 3600)
   expect_equal(seen(proc)$limited, 1)
   expect_lt(as.numeric(Sys.time() - started, units = "secs"), 10)
+  ratelimit_reset()
 })
 
 test_that("a 404 is not retried, because it is a settled answer", {

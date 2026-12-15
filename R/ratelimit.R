@@ -29,6 +29,11 @@ pause_too_long <- function(seconds) {
   isTRUE(seconds > ratelimit_max_pause())
 }
 
+# A 429, or a 503, which some sources send with a Retry-After of its own.
+asked_to_slow_down <- function(r) {
+  identical(r$status, "rate_limited") || isTRUE(r$http == 503L)
+}
+
 # Seconds left on a host's recorded pause, 0 when there is none.
 ratelimit_remaining <- function(host, now = as.numeric(Sys.time())) {
   max((ratelimit[[host]] %||% -Inf) - now, 0)
@@ -95,10 +100,11 @@ ratelimit_record <- function(
 #' already elapsed. `sleep` is injectable so a test can assert the duration
 #' asked for without actually waiting for it.
 #'
-#' This function waits for the whole pause, however long. The batched calls
-#' check the pause first: one longer than `BIOHTTP_RATELIMIT_MAX_PAUSE` (60
-#' seconds by default) is not waited out, and the call returns `rate_limited`
-#' with the remaining wait in `retry_after`.
+#' This function waits for the whole pause, however long. [perform()] and the
+#' batched calls check the pause first: one longer than
+#' `BIOHTTP_RATELIMIT_MAX_PAUSE` (60 seconds by default) is not waited out,
+#' and the call returns `rate_limited` with the remaining wait in
+#' `retry_after`.
 #'
 #' @param host A hostname.
 #' @param now The current time in seconds since the epoch.
