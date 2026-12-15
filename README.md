@@ -64,15 +64,19 @@ is, and it never will.
 - **Per-host circuit breaking.** Only a transport failure trips the breaker. Once
   a response is in hand the host is reachable, so a 5xx or a garbage body must
   never be mistaken for the host being down.
+- **Rate limits per host.** A 429 or a 503 records a pause for the host, and
+  the next call to it waits the pause out, single calls and batches alike. A
+  pause longer than 60 seconds comes back as `rate_limited` at once.
 - **Sensible request defaults.** Timeout, retry with a transient-failure
   predicate, an attributable user agent, optional throttling, and headers passed
   through `httr2::req_headers(.redact = )` so a token never prints in a logged
   request or an error.
 - **A success-only cache.** A failed call is never stored. Memory tier by
   default, opt-in disk tier that degrades to memory-only when the directory is
-  not writable.
-- **Batched calls.** `get_json_many()`, `post_json_many()`, and
-  `get_text_many()` ask many questions of one source at once, in order, and
+  not writable. With `stale = TRUE`, an expired answer comes back, marked
+  `stale`, when the refresh meets an outage.
+- **Batched calls.** `get_json_many()`, `get_text_many()`, `post_json_many()`,
+  and `post_form_many()` ask many questions of one source at once, in order, and
   only the entries the cache is missing reach the network.
 - **Query-string credentials.** For a service like NCBI E-utilities that has no
   header form, `secret_query` attaches the key at dispatch, keeps it out of the
@@ -93,11 +97,12 @@ is, and it never will.
 
 ## Dependencies
 
-`Imports` is `httr2`, `cachem`, `curl`, `jsonlite`, `rlang`, and `tools`, and
-that is a hard constraint. Every downstream package and app inherits this list,
-so anything added here is added everywhere. A dependency that looks harmless in
-a transport layer becomes a transitive dependency of every application that
-installs it, and of every container image those are built into.
+`Imports` is `httr2`, `cachem`, `curl`, `jsonlite`, `rlang`, `stats`, and
+`tools`, and that is a hard constraint. Every downstream package and app
+inherits this list, so anything added here is added everywhere. A dependency
+that looks harmless in a transport layer becomes a transitive dependency of
+every application that installs it, and of every container image those are built
+into.
 
 `jsonlite` is on the list for a reason worth knowing about. httr2 carries it in
 Suggests, not Imports, and `httr2::resp_body_json()` calls
@@ -115,6 +120,9 @@ named here because the package uses it rather than merely inheriting it.
 the disk cache. It ships with R itself, so it adds nothing to what a consumer
 installs; it is named for the same reason `curl` is, which is that `R CMD check`
 wants a declaration for anything reached with `::`.
+
+`stats` is declared because the retry backoff calls `stats::runif()` to spread
+its pauses. It ships with R too.
 
 For the set a consumer actually installs, ask rather than trust a table written
 once:
