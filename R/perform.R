@@ -109,8 +109,22 @@ perform_with <- function(req, source, read_body, secret_query = NULL) {
   # even for a 5xx or an unparsable body, and body parsing must not be mistaken
   # for the host being down. req_error() is disarmed in req_defaults(), so
   # req_perform() only throws on a genuine transport failure.
-  resp <- tryCatch(httr2::req_perform(req), error = function(e) e)
+  #
+  # httr2 retries inside req_perform() and signals httr2_retry before each
+  # retry, which is the one place a single call's retries can be counted.
+  retries <- new.env(parent = emptyenv())
+  retries$n <- 0L
+  resp <- withCallingHandlers(
+    tryCatch(httr2::req_perform(req), error = function(e) e),
+    httr2_retry = function(cnd) retries$n <- retries$n + 1L
+  )
   res <- classify_result(resp, source, host, read_body, secret_query)
+  transport_stats_record(
+    host,
+    dispatched = 1L + retries$n,
+    retried = retries$n,
+    rate_limited = identical(res$status, "rate_limited")
+  )
   if (asked_to_slow_down(res)) {
     ratelimit_record(host, retry_after = res$retry_after)
   }
@@ -418,7 +432,13 @@ get_json <- function(
   # req$url holds no secret, so neither does the key. That is the point: a
   # rate-limit credential must not partition the cache. See R/secrets.R.
   key <- cache_key(source, paste0("GET ", req$url), list(headers = headers))
-  cached(key, function() perform(req, source, secret_query), ttl, stale)
+  cached_with(
+    key,
+    function() perform(req, source, secret_query),
+    ttl,
+    stale,
+    host = url_host(req$url)
+  )
 }
 
 #' POST a JSON body
@@ -477,7 +497,13 @@ post_json <- function(
     paste0("POST ", url),
     list(body = body, headers = headers)
   )
-  cached(key, function() perform(req, source, secret_query), ttl, stale)
+  cached_with(
+    key,
+    function() perform(req, source, secret_query),
+    ttl,
+    stale,
+    host = url_host(req$url)
+  )
 }
 
 #' POST a form
@@ -539,7 +565,13 @@ post_form <- function(
     curl_options = curl_options
   )
   key <- form_cache_key(source, url, body, headers)
-  cached(key, function() perform(req, source, secret_query), ttl, stale)
+  cached_with(
+    key,
+    function() perform(req, source, secret_query),
+    ttl,
+    stale,
+    host = url_host(req$url)
+  )
 }
 
 # A form POST, with a multi-valued field sent as one comma-separated value, the
@@ -621,10 +653,11 @@ get_text <- function(
     paste0("GET_TEXT ", req$url),
     list(headers = headers)
   )
-  cached(
+  cached_with(
     key,
     function() perform_text(req, source, secret_query),
     ttl,
-    stale
+    stale,
+    host = url_host(req$url)
   )
 }

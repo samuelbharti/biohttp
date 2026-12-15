@@ -86,6 +86,7 @@ test_that("a transient 503 is retried even though req_error is disarmed", {
   on.exit(try(proc$stop(), silent = TRUE), add = TRUE)
   breaker_reset()
   cache_reset()
+  transport_stats_reset()
 
   res <- perform(
     req_defaults(
@@ -98,6 +99,11 @@ test_that("a transient 503 is retried even though req_error is disarmed", {
 
   expect_identical(res$status, "ok")
   expect_equal(seen(proc)$flaky, 3)
+  # Two retries inside httr2, both counted.
+  st <- transport_stats()
+  expect_identical(st$dispatched, 3L)
+  expect_identical(st$retried, 2L)
+  transport_stats_reset()
 })
 
 test_that("a timeout is retried in a single call (#59)", {

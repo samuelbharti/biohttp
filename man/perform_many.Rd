@@ -84,7 +84,7 @@ retried. Before a retry pass, the host's recorded pause is honored (see
 \code{\link[=ratelimit_wait]{ratelimit_wait()}}), set from that pass's \code{Retry-After} when a 429 or 503
 sent one, or an exponential backoff otherwise. A 429 or 503 on the last
 pass also records a pause, so the next call to the same host waits it out.
-See \code{\link[=transport_stats]{transport_stats()}} to see what a call actually dispatched.
+\code{\link[=transport_stats]{transport_stats()}} shows what a call actually dispatched.
 
 A pause longer than \code{BIOHTTP_RATELIMIT_MAX_PAUSE} (60 seconds by default)
 is not waited out. When the host's pause is already that long, nothing is

@@ -401,9 +401,18 @@ cache_key <- function(source, key, params = NULL) {
 #'
 #' @export
 cached <- function(key, fetch, ttl = NULL, stale = FALSE) {
+  cached_with(key, fetch, ttl, stale)
+}
+
+# cached(), and the host to count a hit against in transport_stats(). The
+# wrappers know the host; a caller of cached() hands over a key only.
+cached_with <- function(key, fetch, ttl = NULL, stale = FALSE, host = NULL) {
   ttl <- check_ttl(ttl)
   hit <- cache_lookup(key, keep_expired = stale)
   if (!is.null(hit) && hit$fresh) {
+    if (!is.null(host)) {
+      transport_stats_record(host, cache_hits = 1L)
+    }
     return(hit$value)
   }
   res <- fetch()

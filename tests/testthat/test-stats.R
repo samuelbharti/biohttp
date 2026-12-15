@@ -5,7 +5,7 @@ test_that("transport_stats starts empty", {
   expect_identical(nrow(st), 0L)
   expect_identical(
     names(st),
-    c("host", "dispatched", "retried", "rate_limited")
+    c("host", "dispatched", "retried", "rate_limited", "cache_hits")
   )
 })
 
@@ -59,6 +59,46 @@ test_that("a batch call actually records against the host it dispatched to", {
   expect_identical(st$retried, 0L)
   transport_stats_reset()
   breaker_reset()
+})
+
+test_that("a single call and a cache hit are counted too", {
+  transport_stats_reset()
+  breaker_reset()
+  ratelimit_reset()
+  cache_reset()
+  httr2::local_mocked_responses(function(req) {
+    if (grepl("limited", req$url, fixed = TRUE)) {
+      return(httr2::response(status_code = 429))
+    }
+    httr2::response(
+      status_code = 200,
+      headers = list(`content-type` = "application/json"),
+      body = charToRaw('{"ok":true}')
+    )
+  })
+
+  get_json("https://mock.test", path = "a", source = "S")
+  get_json("https://mock.test", path = "a", source = "S")
+  get_json_many("https://mock.test", path = c("a", "b"), source = "S")
+  get_json("https://mock.test", path = "limited", source = "S", max_tries = 1)
+
+  st <- transport_stats()
+  expect_identical(st$dispatched, 3L)
+  expect_identical(st$cache_hits, 2L)
+  expect_identical(st$rate_limited, 1L)
+  transport_stats_reset()
+  ratelimit_reset()
+  cache_reset()
+})
+
+test_that("cached() on its own counts nothing, having no host", {
+  transport_stats_reset()
+  cache_reset()
+  key <- cache_key("s", "k")
+  cached(key, function() status_ok(data = 1))
+  cached(key, function() status_ok(data = 1))
+  expect_identical(nrow(transport_stats()), 0L)
+  cache_reset()
 })
 
 test_that("transport_stats_reset clears every host", {

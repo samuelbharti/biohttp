@@ -77,7 +77,7 @@ group_by_host <- function(hosts) {
 #' [ratelimit_wait()]), set from that pass's `Retry-After` when a 429 or 503
 #' sent one, or an exponential backoff otherwise. A 429 or 503 on the last
 #' pass also records a pause, so the next call to the same host waits it out.
-#' See [transport_stats()] to see what a call actually dispatched.
+#' [transport_stats()] shows what a call actually dispatched.
 #'
 #' A pause longer than `BIOHTTP_RATELIMIT_MAX_PAUSE` (60 seconds by default)
 #' is not waited out. When the host's pause is already that long, nothing is
@@ -367,6 +367,14 @@ cached_many <- function(
   fresh <- vapply(found, function(h) !is.null(h) && h$fresh, logical(1))
   hits <- vector("list", length(keys))
   hits[fresh] <- lapply(found[fresh], function(h) h$value)
+  hit_hosts <- table(vapply(
+    reqs[fresh],
+    function(req) url_host(req$url),
+    character(1)
+  ))
+  for (host in names(hit_hosts)) {
+    transport_stats_record(host, cache_hits = hit_hosts[[host]])
+  }
   miss <- which(!fresh)
   if (length(miss) == 0) {
     return(hits)

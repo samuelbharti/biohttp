@@ -8,13 +8,24 @@ transport_stats()
 }
 \value{
 A data frame with one row per host: \code{host}, \code{dispatched},
-\code{retried}, \code{rate_limited}. Zero rows when nothing has dispatched yet.
+\code{retried}, \code{rate_limited}, \code{cache_hits}. Zero rows when nothing has been
+counted yet.
 }
 \description{
-How many requests the batched path (see \code{\link[=perform_many]{perform_many()}} and its
-cached counterparts) actually sent, how many of those were a retry pass
-rather than the first attempt, and how many came back rate limited,
-since the process started or the last \code{\link[=transport_stats_reset]{transport_stats_reset()}}.
+Counts per host since the process started or the last
+\code{\link[=transport_stats_reset]{transport_stats_reset()}}, for single calls and batches alike.
+}
+\details{
+\describe{
+\item{\code{dispatched}}{Requests sent, retries included.}
+\item{\code{retried}}{How many of those were a retry, not a first attempt.}
+\item{\code{rate_limited}}{Results that came back \code{rate_limited}. A batch
+counts each pass; a single call counts its final result, since httr2
+retries inside the call.}
+\item{\code{cache_hits}}{Calls the cache answered, so nothing was sent.
+Counted by the wrappers, such as \code{\link[=get_json]{get_json()}} and \code{\link[=get_json_many]{get_json_many()}},
+and not by \code{\link[=cached]{cached()}} called directly, which does not know the host.}
+}
 }
 \examples{
 transport_stats_reset()
