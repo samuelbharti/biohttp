@@ -34,9 +34,10 @@
 #' Before sending, the call waits out any pause recorded for the host (see
 #' [ratelimit_wait()]). A pause longer than `BIOHTTP_RATELIMIT_MAX_PAUSE` (60
 #' seconds by default) is not waited out: the call returns `rate_limited` at
-#' once, with the remaining wait in `retry_after`. A 429 or a 503 records a
-#' pause for the next call to the same host, from `Retry-After` when the
-#' response sent one.
+#' once, with the remaining wait in `retry_after`. Once such a pause has held
+#' for that long, the next call goes out to see whether the host is back. A
+#' 429 or a 503 records a pause for the next call to the same host, from
+#' `Retry-After` when the response sent one.
 #'
 #' The request must have been through [req_defaults()], which disarms httr2's
 #' error raising. Without that, `req_perform()` throws on a non-2xx and a
@@ -100,12 +101,17 @@ perform_with <- function(
     ))
   }
   # The same pause a batch honors. Without it a single call went straight
-  # back to a host at the rate that had just hit its limit.
+  # back to a host at the rate that had just hit its limit. A pause past the
+  # ceiling is not waited out; once it has held for the ceiling, this call
+  # goes out as a probe (see ratelimit_probe_due()).
   remaining <- ratelimit_remaining(host)
-  if (pause_too_long(remaining)) {
+  probing <- pause_too_long(remaining)
+  if (probing && !ratelimit_probe_due(host)) {
     return(status_paused(source, host, remaining))
   }
-  ratelimit_wait(host)
+  if (!probing) {
+    ratelimit_wait(host, sleep = sleep)
+  }
   # The secret goes on here, at dispatch, and nowhere earlier. Everything built
   # from the request before this point (the cache key, anything printable) sees
   # a URL with no credential in it. See R/secrets.R.
@@ -149,6 +155,8 @@ perform_with <- function(
   )
   if (asked_to_slow_down(res)) {
     ratelimit_record(host, retry_after = res$retry_after)
+  } else if (probing) {
+    ratelimit_clear(host)
   }
   res
 }

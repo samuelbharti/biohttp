@@ -28,7 +28,9 @@ This function waits for the whole pause, however long. \code{\link[=perform]{per
 batched calls check the pause first: one longer than
 \code{BIOHTTP_RATELIMIT_MAX_PAUSE} (60 seconds by default) is not waited out,
 and the call returns \code{rate_limited} with the remaining wait in
-\code{retry_after}.
+\code{retry_after}. Once such a pause has held for that long, the next call goes
+out to see whether the host is back. A success clears the pause, and
+another 429 or 503 records a new one.
 }
 \examples{
 ratelimit_reset()

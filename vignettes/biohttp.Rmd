@@ -230,7 +230,9 @@ single or batched.
 A pause longer than `BIOHTTP_RATELIMIT_MAX_PAUSE`, 60 seconds by default, is
 not waited out. The call returns `rate_limited` at once, with the wait in
 `retry_after`, so a `Retry-After: 3600` cannot freeze a Shiny session for an
-hour. Nothing is sent:
+hour. Once such a pause has held for 60 seconds, the next call goes out to see
+whether the host is back: a success clears the pause, and another 429 or 503
+sets a new one. Inside that minute, nothing is sent:
 
 ```{r}
 ratelimit_record("example.org", retry_after = 600)

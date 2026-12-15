@@ -13,6 +13,10 @@
 
 ratelimit <- new.env(parent = emptyenv())
 
+# When each host's pause was last recorded, so a pause past the ceiling can be
+# probed once it has held for the ceiling. See ratelimit_probe_due().
+ratelimit_since <- new.env(parent = emptyenv())
+
 ratelimit_default_pause <- function() {
   env_num("BIOHTTP_RATELIMIT_DEFAULT_PAUSE", 5)
 }
@@ -97,6 +101,7 @@ ratelimit_record <- function(
   until <- now + pause
   existing <- ratelimit[[host]] %||% -Inf
   ratelimit[[host]] <- max(existing, until)
+  ratelimit_since[[host]] <- now
   invisible(ratelimit[[host]])
 }
 
@@ -110,7 +115,9 @@ ratelimit_record <- function(
 #' batched calls check the pause first: one longer than
 #' `BIOHTTP_RATELIMIT_MAX_PAUSE` (60 seconds by default) is not waited out,
 #' and the call returns `rate_limited` with the remaining wait in
-#' `retry_after`.
+#' `retry_after`. Once such a pause has held for that long, the next call goes
+#' out to see whether the host is back. A success clears the pause, and
+#' another 429 or 503 records a new one.
 #'
 #' @param host A hostname.
 #' @param now The current time in seconds since the epoch.
@@ -151,5 +158,29 @@ ratelimit_wait <- function(
 #' @export
 ratelimit_reset <- function() {
   rm(list = ls(ratelimit), envir = ratelimit)
+  rm(list = ls(ratelimit_since), envir = ratelimit_since)
+  invisible(NULL)
+}
+
+# A pause past the ceiling is not waited out, but it is not trusted for its
+# whole length either. One 503 with Retry-After: 86400 from a maintenance page
+# would otherwise hold every service on that host for a day, however soon it
+# came back. Once the pause has held for the ceiling, the next call goes out
+# as a probe: a success clears the pause, and another 429 or 503 records a new
+# one, which holds for the ceiling again.
+ratelimit_probe_due <- function(host, now = as.numeric(Sys.time())) {
+  since <- ratelimit_since[[host]] %||% -Inf
+  now - since >= ratelimit_max_pause()
+}
+
+# Drop a host's pause, after a probe the host answered without asking to slow
+# down.
+ratelimit_clear <- function(host) {
+  if (exists(host, envir = ratelimit, inherits = FALSE)) {
+    rm(list = host, envir = ratelimit)
+  }
+  if (exists(host, envir = ratelimit_since, inherits = FALSE)) {
+    rm(list = host, envir = ratelimit_since)
+  }
   invisible(NULL)
 }

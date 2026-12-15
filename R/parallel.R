@@ -190,9 +190,12 @@ perform_many_with <- function(
       }
       # A pause past the ceiling is not waited out (#58). On the first pass
       # nothing goes out and each entry comes back rate_limited, with the
-      # wait in retry_after. On a later pass each entry keeps its last result.
+      # wait in retry_after, unless the pause has held long enough for a
+      # probe (see ratelimit_probe_due()). On a later pass each entry keeps
+      # its last result.
       remaining <- ratelimit_remaining(host)
-      if (pause_too_long(remaining)) {
+      probing <- pause_too_long(remaining)
+      if (probing && (pass > 1L || !ratelimit_probe_due(host))) {
         if (pass == 1L) {
           for (i in todo) {
             out[[i]] <- status_paused(source, host, remaining)
@@ -203,7 +206,9 @@ perform_many_with <- function(
       # A no-op when nothing has recorded a pause for the host. On a retry
       # pass this is where a 429's Retry-After from the previous pass is
       # actually honored.
-      ratelimit_wait(host, sleep = sleep)
+      if (!probing) {
+        ratelimit_wait(host, sleep = sleep)
+      }
       # on_error = "continue" is what keeps the contract: a transport failure
       # lands in the result list as a condition instead of aborting the batch, and
       # classify_result() already knows how to read that.
@@ -227,6 +232,10 @@ perform_many_with <- function(
       })
       for (k in seq_along(todo)) {
         out[[todo[k]]] <- results[[k]]
+      }
+      limited <- vapply(results, asked_to_slow_down, logical(1))
+      if (probing && !any(limited)) {
+        ratelimit_clear(host)
       }
       transport_stats_record(
         host,
@@ -255,7 +264,6 @@ perform_many_with <- function(
         # No pass follows, but the next call to this host would go out at
         # once. A 429 or a 503 asked for a pause, so the ledger keeps it for
         # that call (#57).
-        limited <- vapply(results, asked_to_slow_down, logical(1))
         if (any(limited)) {
           ratelimit_record(
             host,

@@ -38,9 +38,10 @@ host's breaker is open. See \code{\link[=breaker_open]{breaker_open()}}.
 Before sending, the call waits out any pause recorded for the host (see
 \code{\link[=ratelimit_wait]{ratelimit_wait()}}). A pause longer than \code{BIOHTTP_RATELIMIT_MAX_PAUSE} (60
 seconds by default) is not waited out: the call returns \code{rate_limited} at
-once, with the remaining wait in \code{retry_after}. A 429 or a 503 records a
-pause for the next call to the same host, from \code{Retry-After} when the
-response sent one.
+once, with the remaining wait in \code{retry_after}. Once such a pause has held
+for that long, the next call goes out to see whether the host is back. A
+429 or a 503 records a pause for the next call to the same host, from
+\code{Retry-After} when the response sent one.
 
 The request must have been through \code{\link[=req_defaults]{req_defaults()}}, which disarms httr2's
 error raising. Without that, \code{req_perform()} throws on a non-2xx and a

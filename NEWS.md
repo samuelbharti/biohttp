@@ -34,7 +34,9 @@ its whole retry budget on requests that never had a chance.
   or a 503.
 * `BIOHTTP_RATELIMIT_MAX_PAUSE`, 60 seconds by default, caps the wait a
   `Retry-After` can impose. A longer one is not waited out: the call returns
-  `rate_limited` at once, with the requested wait in `retry_after` (#58).
+  `rate_limited` at once, with the requested wait in `retry_after`. Once
+  such a pause has held for the ceiling, the next call goes out to see
+  whether the host is back, and a success clears the pause (#58).
 * `stale`, an argument of `cached()` and every wrapper. With `stale = TRUE`,
   an expired success comes back with status `stale` when its refresh fails,
   and `detail` says how old it is and why the refresh failed.
