@@ -45,6 +45,7 @@ reference:
     contents:
       - get_json
       - post_json
+      - post_form
       - get_text
 
   - title: Ask many questions at once
@@ -54,6 +55,7 @@ reference:
     contents:
       - get_json_many
       - post_json_many
+      - post_form_many
       - get_text_many
       - perform_many
 

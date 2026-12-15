@@ -593,6 +593,89 @@ get_text_many <- function(
   )
 }
 
+#' POST many forms as one batch
+#'
+#' The batched counterpart to [post_form()]. Keyed on the URL and the form
+#' together, so a batch reuses entries a single call stored and the other way
+#' around.
+#'
+#' Send requests for one host, and pass a `throttle`. [perform_many()] explains
+#' both.
+#'
+#' @param url The endpoint URL.
+#' @param bodies A list of named lists of form fields, one per request.
+#' @inheritParams get_json_many
+#'
+#' @return A list of envelopes, the same length and order as `bodies`.
+#'
+#' @examples
+#' cache_reset()
+#' breaker_reset()
+#'
+#' httr2::with_mocked_responses(
+#'   function(req) {
+#'     httr2::response(
+#'       status_code = 200,
+#'       headers = list(`content-type` = "application/json"),
+#'       body = charToRaw('{"result":{}}')
+#'     )
+#'   },
+#'   length(post_form_many(
+#'     "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi",
+#'     bodies = list(
+#'       list(db = "gene", id = c("672", "7157"), retmode = "json"),
+#'       list(db = "gene", id = c("1956", "3845"), retmode = "json")
+#'     ),
+#'     source = "NCBI"
+#'   ))
+#' )
+#'
+#' @export
+post_form_many <- function(
+  url,
+  bodies = list(),
+  source = "API",
+  timeout = 20,
+  max_tries = 3,
+  headers = NULL,
+  throttle = NULL,
+  max_active = 6,
+  progress = FALSE,
+  secret_query = NULL,
+  ttl = NULL,
+  stale = FALSE,
+  curl_options = NULL
+) {
+  bodies <- lapply(bodies, drop_blank_params)
+  reqs <- lapply(bodies, function(body) {
+    req_defaults(
+      build_form(url, body),
+      timeout,
+      max_tries,
+      headers,
+      throttle,
+      curl_options = curl_options
+    )
+  })
+  keys <- vapply(
+    bodies,
+    function(body) form_cache_key(source, url, body, headers),
+    character(1)
+  )
+  cached_many(
+    keys,
+    reqs,
+    source,
+    max_active,
+    progress,
+    read_json_body,
+    secret_query,
+    max_tries = max_tries,
+    ttl,
+    stale = stale
+  )
+}
+
 #' POST many JSON bodies as one batch
 #'
 #' The batched counterpart to [post_json()], for a JSON or GraphQL endpoint

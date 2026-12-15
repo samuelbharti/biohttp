@@ -314,10 +314,7 @@ build_get <- function(base_url, path, query) {
   if (!is.null(path)) {
     req <- httr2::req_url_path_append(req, path)
   }
-  if (length(query)) {
-    query <- lapply(query, drop_blank_elements)
-    query <- query[!vapply(query, is_blank, logical(1))]
-  }
+  query <- drop_blank_params(query)
   if (length(query)) {
     req <- do.call(
       httr2::req_url_query,
@@ -327,8 +324,18 @@ build_get <- function(base_url, path, query) {
   req
 }
 
-# The blank elements of a multi-valued query value, removed, so
-# c("symbol", NA) sends "symbol" and not "symbol,NA".
+# Query and form parameters with the blank ones removed, and the blank
+# elements of a multi-valued one too.
+drop_blank_params <- function(params) {
+  if (length(params) == 0L) {
+    return(params)
+  }
+  params <- lapply(params, drop_blank_elements)
+  params[!vapply(params, is_blank, logical(1))]
+}
+
+# The blank elements of a multi-valued value, removed, so c("symbol", NA)
+# sends "symbol" and not "symbol,NA".
 drop_blank_elements <- function(x) {
   if (length(x) < 2L) {
     return(x)
@@ -471,6 +478,87 @@ post_json <- function(
     list(body = body, headers = headers)
   )
   cached(key, function() perform(req, source, secret_query), ttl, stale)
+}
+
+#' POST a form
+#'
+#' For an endpoint that takes its parameters as a form body
+#' (`application/x-www-form-urlencoded`), such as NCBI E-utilities with an ID
+#' list too long for a URL. Caches on the URL and the form together, like
+#' [post_json()].
+#'
+#' Blank values are dropped, and a value with several elements, such as
+#' `id = c("672", "7157")`, is sent as one comma-separated field.
+#'
+#' @param url The endpoint URL.
+#' @param body A named list of form fields.
+#' @inheritParams get_json
+#'
+#' @return An envelope, with the JSON body parsed into `data`. See
+#'   [envelope()].
+#'
+#' @examples
+#' cache_reset()
+#' breaker_reset()
+#'
+#' httr2::with_mocked_responses(
+#'   list(httr2::response(
+#'     status_code = 200,
+#'     headers = list(`content-type` = "application/json"),
+#'     body = charToRaw('{"result":{"uids":["672","7157"]}}')
+#'   )),
+#'   post_form(
+#'     "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi",
+#'     body = list(db = "gene", id = c("672", "7157"), retmode = "json"),
+#'     source = "NCBI"
+#'   )$data$result$uids
+#' )
+#'
+#' @export
+post_form <- function(
+  url,
+  body,
+  source = "API",
+  timeout = 20,
+  max_tries = 3,
+  headers = NULL,
+  throttle = NULL,
+  secret_query = NULL,
+  ttl = NULL,
+  stale = FALSE,
+  curl_options = NULL
+) {
+  body <- drop_blank_params(body)
+  req <- build_form(url, body)
+  req <- req_defaults(
+    req,
+    timeout,
+    max_tries,
+    headers,
+    throttle,
+    curl_options = curl_options
+  )
+  key <- form_cache_key(source, url, body, headers)
+  cached(key, function() perform(req, source, secret_query), ttl, stale)
+}
+
+# A form POST, with a multi-valued field sent as one comma-separated value, the
+# same rule build_get() applies to a query.
+build_form <- function(url, body) {
+  do.call(
+    httr2::req_body_form,
+    c(list(httr2::request(url)), body, list(.multi = "comma"))
+  )
+}
+
+# Its own prefix, so a form and a JSON body with the same fields never share
+# an entry: the two are different requests and can get different answers.
+form_cache_key <- function(source, url, body, headers) {
+  cache_key(
+    source,
+    paste0("POST_FORM ", url),
+    list(body = body, headers = headers)
+  )
 }
 
 #' GET a text endpoint

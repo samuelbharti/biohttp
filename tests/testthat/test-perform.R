@@ -423,3 +423,68 @@ test_that("get_text returns a string and caches it once per url", {
   expect_identical(second$data, "a\tb\n")
   expect_identical(calls, 1L)
 })
+
+test_that("post_form sends a form and caches on the url and the fields", {
+  breaker_reset()
+  cache_reset()
+  seen <- list()
+  httr2::local_mocked_responses(function(req) {
+    seen[[length(seen) + 1L]] <<- req$body
+    json_response('{"result":{"uids":["672","7157"]}}')
+  })
+  url <- "https://mock.test/esummary.fcgi"
+
+  res <- post_form(
+    url,
+    body = list(db = "gene", id = c("672", "7157"), term = NA),
+    source = "NCBI"
+  )
+  expect_identical(res$status, "ok")
+  expect_identical(seen[[1]]$type, "form")
+  expect_identical(
+    lapply(seen[[1]]$data, as.character),
+    list(db = "gene", id = "672,7157")
+  )
+
+  # Same fields: served from cache. Other fields: a new request.
+  post_form(
+    url,
+    body = list(db = "gene", id = c("672", "7157")),
+    source = "NCBI"
+  )
+  expect_length(seen, 1L)
+  post_form(url, body = list(db = "gene", id = "1956"), source = "NCBI")
+  expect_length(seen, 2L)
+
+  # A JSON body with the same fields is a different request.
+  post_json(url, body = list(db = "gene", id = "1956"), source = "NCBI")
+  expect_length(seen, 3L)
+  cache_reset()
+})
+
+test_that("post_form_many shares entries with post_form", {
+  breaker_reset()
+  cache_reset()
+  calls <- 0L
+  httr2::local_mocked_responses(function(req) {
+    calls <<- calls + 1L
+    json_response(paste0('{"id":"', req$body$data$id, '"}'))
+  })
+  url <- "https://mock.test/esummary.fcgi"
+
+  post_form(url, body = list(db = "gene", id = "672"), source = "NCBI")
+  res <- post_form_many(
+    url,
+    bodies = list(
+      list(db = "gene", id = "672"),
+      list(db = "gene", id = "7157")
+    ),
+    source = "NCBI"
+  )
+  expect_identical(calls, 2L)
+  expect_identical(
+    vapply(res, function(r) r$data$id, character(1)),
+    c("672", "7157")
+  )
+  cache_reset()
+})
