@@ -442,3 +442,18 @@ test_that("changed settings still rebuild the store", {
   expect_false(identical(memory_only, cache()))
   cache_reset()
 })
+
+test_that("a key never matches one stored under the 0.1.2 schema", {
+  # 0.1.2 used schema "1" and reads whatever the store holds. An entry stored
+  # by this version under a key 0.1.2 also computes would reach it as a
+  # wrapper of value and expires_at instead of an envelope (#51).
+  withr::local_envvar(BIOHTTP_CACHE_SALT = "")
+  old_key <- rlang::hash(list(
+    schema = "1",
+    salt = "",
+    source = "S",
+    key = "GET https://example.org/x",
+    params = NULL
+  ))
+  expect_false(identical(cache_key("S", "GET https://example.org/x"), old_key))
+})

@@ -6,9 +6,11 @@
 # httr2::req_cache() is deliberately not used. It only caches GET 200s carrying
 # cache headers, and many of the calls this serves are header-less POSTs.
 
-# Bumping this invalidates every cached entry at once, for when a caller's parse
-# changes shape and old entries would misread.
-CACHE_SCHEMA <- "1"
+# Part of every cache key. Bumping it gives every entry a new key, so one
+# version of biohttp never reads an entry that another version stored in a
+# shape it cannot read. Schema "2" stores each value with its own expiry, and
+# 0.1.2, on schema "1", would hand that wrapper back as the result (#51).
+CACHE_SCHEMA <- "2"
 
 cache_salt <- function() {
   env_chr("BIOHTTP_CACHE_SALT", "")
