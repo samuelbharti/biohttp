@@ -1,5 +1,10 @@
 ---
 title: "Use biohttp from Python and JavaScript"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Use biohttp from Python and JavaScript}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
 ---
 
 ```{r, include = FALSE}

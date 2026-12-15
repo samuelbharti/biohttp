@@ -1,5 +1,10 @@
 ---
 title: "Run a long job that survives a restart"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Run a long job that survives a restart}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
 ---
 
 ```{r, include = FALSE}

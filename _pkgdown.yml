@@ -41,10 +41,10 @@ articles:
   - title: Use biohttp in a project
     navbar: ~
     contents:
-      - articles/gene-list
-      - articles/long-jobs
-      - articles/ncbi-api-key
-      - articles/python-and-javascript
+      - gene-list
+      - long-jobs
+      - ncbi-api-key
+      - python-and-javascript
 
 reference:
   - title: Make a call

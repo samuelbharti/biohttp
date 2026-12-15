@@ -1,5 +1,10 @@
 ---
 title: "Query NCBI with an API key"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Query NCBI with an API key}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
 ---
 
 ```{r, include = FALSE}
