@@ -6,6 +6,7 @@ withr::local_envvar(
   BIOHTTP_CACHE_SALT = "test-salt",
   BIOHTTP_CACHE_DISK = "",
   BIOHTTP_CALLER_IDENTITY = "",
+  BIOHTTP_CALLER_VERSION = "",
   BIOHTTP_CONTACT_EMAIL = "",
   BIOHTTP_CONTACT_URL = "",
   # A 429 with no Retry-After records this pause for the next call to the

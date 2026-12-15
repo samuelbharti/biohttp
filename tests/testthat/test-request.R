@@ -1,14 +1,38 @@
+own_token <- function() {
+  paste0("biohttp/", getNamespaceVersion("biohttp"))
+}
+
 test_that("the user agent carries an identity and a contact route", {
   ua <- user_agent("app-under-test", "1.2.0", email = "ops@example.org")
-  expect_match(ua, "app-under-test/1.2.0", fixed = TRUE)
-  expect_match(ua, "mailto:ops@example.org", fixed = TRUE)
+  expect_identical(
+    ua,
+    paste0("app-under-test/1.2.0 ", own_token(), " (mailto:ops@example.org)")
+  )
 })
 
 test_that("the user agent omits a contact route rather than print it empty", {
   ua <- user_agent("app-under-test", "1.2.0", url = "", email = "")
-  expect_identical(ua, "app-under-test/1.2.0")
+  expect_identical(ua, paste0("app-under-test/1.2.0 ", own_token()))
   expect_no_match(ua, "mailto:")
   expect_no_match(ua, "()", fixed = TRUE)
+})
+
+test_that("a caller with no version is not given biohttp's (#62)", {
+  expect_identical(
+    user_agent("my-shiny-app"),
+    paste0("my-shiny-app ", own_token())
+  )
+
+  withr::local_envvar(
+    BIOHTTP_CALLER_IDENTITY = "from-env",
+    BIOHTTP_CALLER_VERSION = "3.1.0"
+  )
+  expect_identical(user_agent(), paste0("from-env/3.1.0 ", own_token()))
+})
+
+test_that("with no caller identity, only the biohttp token is sent", {
+  expect_identical(user_agent(), own_token())
+  expect_identical(user_agent("biohttp", "9.9.9"), own_token())
 })
 
 test_that("the user agent reads the environment when nothing is passed", {

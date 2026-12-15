@@ -8,14 +8,21 @@
 #' Public sources ask callers to identify themselves. A caller identity plus a
 #' contact route let a source operator reach you before they rate-limit you.
 #'
-#' The package deliberately does not ship an identity of its own. A consumer
-#' passes its own, or sets `BIOHTTP_CALLER_IDENTITY`, `BIOHTTP_CONTACT_URL`, and
-#' `BIOHTTP_CONTACT_EMAIL` so a hosted deployment can set them without touching
-#' code.
+#' A consumer passes its own name, or sets `BIOHTTP_CALLER_IDENTITY`,
+#' `BIOHTTP_CALLER_VERSION`, `BIOHTTP_CONTACT_URL`, and `BIOHTTP_CONTACT_EMAIL`
+#' so a hosted deployment can set them without touching code.
+#'
+#' The string names the caller first and biohttp second, as two product
+#' tokens: `my-shiny-app/1.2.0 biohttp/0.2.0 (+url; mailto:email)`. The caller's
+#' token carries a version only when one is known, so a log never shows an app
+#' version that does not exist. With no caller identity, only the biohttp
+#' token is sent.
 #'
 #' @param identity The calling application's name. Defaults to
-#'   `BIOHTTP_CALLER_IDENTITY`, then to `"biohttp"`.
-#' @param version The calling application's version.
+#'   `BIOHTTP_CALLER_IDENTITY`. `"biohttp"`, the fallback, sends the biohttp
+#'   token alone.
+#' @param version The calling application's version. Defaults to
+#'   `BIOHTTP_CALLER_VERSION`. Left off the caller's token when blank.
 #' @param url A URL an operator can look up, usually the app's repository.
 #'   Defaults to `BIOHTTP_CONTACT_URL`.
 #' @param email A contact address. Defaults to `BIOHTTP_CONTACT_EMAIL`. Left out
@@ -30,18 +37,29 @@
 #' @export
 user_agent <- function(
   identity = env_chr("BIOHTTP_CALLER_IDENTITY", "biohttp"),
-  version = as.character(getNamespaceVersion("biohttp")),
+  version = env_chr("BIOHTTP_CALLER_VERSION", ""),
   url = env_chr("BIOHTTP_CONTACT_URL", ""),
   email = env_chr("BIOHTTP_CONTACT_EMAIL", "")
 ) {
+  # biohttp's own version used to fill in for a caller that gave none, so
+  # user_agent("my-shiny-app") sent the version of biohttp as the app's (#62).
+  own <- paste0("biohttp/", getNamespaceVersion("biohttp"))
+  caller <- if (is_blank(identity) || identical(identity, "biohttp")) {
+    NULL
+  } else if (is_blank(version)) {
+    identity
+  } else {
+    paste0(identity, "/", version)
+  }
+  products <- paste(c(caller, own), collapse = " ")
   parts <- c(
-    if (nzchar(url)) paste0("+", url),
-    if (nzchar(email)) paste0("mailto:", email)
+    if (!is_blank(url)) paste0("+", url),
+    if (!is_blank(email)) paste0("mailto:", email)
   )
   if (length(parts) == 0) {
-    return(sprintf("%s/%s", identity, version))
+    return(products)
   }
-  sprintf("%s/%s (%s)", identity, version, paste(parts, collapse = "; "))
+  sprintf("%s (%s)", products, paste(parts, collapse = "; "))
 }
 
 # is_transient(), less a response that asks for a wait past the ceiling. httr2
