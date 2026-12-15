@@ -45,7 +45,8 @@ is_blank <- function(x) {
 #' @param x A list, usually a parsed JSON body.
 #' @param ... Keys to follow, outermost first. A name for an object, a
 #'   number for a position in an array, so `"hits", 1, "symbol"` reads the
-#'   symbol of the first hit.
+#'   symbol of the first hit. Inside an object, a number is read as a name,
+#'   so `"result", 672, "name"` reads the record NCBI keys by the ID 672.
 #' @param default Returned when any level of the path is missing or `NULL`.
 #'
 #' @return The value at the end of the path, or `default`.
@@ -66,12 +67,23 @@ pluck_at <- function(x, ..., default = NULL) {
   # passed as one argument is still split into keys, as before.
   keys <- do.call(c, lapply(list(...), as.list))
   for (key in keys) {
-    if (is.null(x) || !is.list(x) || !has_key(x, key)) {
+    if (is.null(x) || !is.list(x)) {
+      return(default)
+    }
+    key <- as_key(x, key)
+    if (!has_key(x, key)) {
       return(default)
     }
     x <- x[[key]]
   }
   if (is.null(x)) default else x
+}
+
+# A number is a position only in an array, which parses to a list with no
+# names. In an object it is a name, as it was in 0.1.2, so an NCBI result keyed
+# by gene ID still reads with pluck_at(body, "result", 672).
+as_key <- function(x, key) {
+  if (is.numeric(key) && !is.null(names(x))) as.character(key) else key
 }
 
 # A name present in x, or a position inside it. [[ errors on a position past

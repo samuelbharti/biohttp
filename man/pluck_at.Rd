@@ -11,7 +11,8 @@ pluck_at(x, ..., default = NULL)
 
 \item{...}{Keys to follow, outermost first. A name for an object, a
 number for a position in an array, so \verb{"hits", 1, "symbol"} reads the
-symbol of the first hit.}
+symbol of the first hit. Inside an object, a number is read as a name,
+so \verb{"result", 672, "name"} reads the record NCBI keys by the ID 672.}
 
 \item{default}{Returned when any level of the path is missing or \code{NULL}.}
 }

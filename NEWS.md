@@ -84,7 +84,8 @@ its whole retry budget on requests that never had a chance.
 ## Fixed
 
 * `pluck_at()` steps into an array by position, so
-  `pluck_at(body, "hits", 1, "symbol")` works (#54).
+  `pluck_at(body, "hits", 1, "symbol")` works. Inside an object a number is
+  still read as a name (#54).
 * A 2xx with no body, such as a 204, is `no_data`. It came back as an
   unreadable-body `error` (#55).
 * Single calls retry a timeout or a dropped connection, the same as the
