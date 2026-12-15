@@ -22,7 +22,9 @@ get_text(
 
 \item{path}{An optional path appended to \code{base_url}.}
 
-\item{query}{A named list of query parameters. Blank values are dropped.}
+\item{query}{A named list of query parameters. Blank values are dropped. A
+value with several elements, such as \code{fields = c("symbol", "name")}, is
+sent as one comma-separated parameter.}
 
 \item{source}{A friendly label for the service.}
 

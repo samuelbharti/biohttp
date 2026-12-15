@@ -96,6 +96,33 @@ test_that("a 500 in a single call records no pause", {
   expect_identical(ratelimit_remaining("mock.test"), 0)
 })
 
+test_that("a query value with several elements is sent comma-separated (#61)", {
+  req <- build_get(
+    "https://mock.test",
+    "q",
+    list(fields = c("symbol", "name", NA), q = "BRCA1", empty = c(NA, ""))
+  )
+  expect_identical(
+    req$url,
+    "https://mock.test/q?fields=symbol,name&q=BRCA1"
+  )
+
+  breaker_reset()
+  cache_reset()
+  httr2::local_mocked_responses(function(req) {
+    json_response(paste0('{"url":"', req$url, '"}'))
+  })
+  res <- get_json(
+    "https://mock.test",
+    path = "q",
+    query = list(fields = c("symbol", "name")),
+    source = "S"
+  )
+  expect_identical(res$status, "ok")
+  expect_identical(res$data$url, "https://mock.test/q?fields=symbol,name")
+  cache_reset()
+})
+
 test_that("perform never throws on a transport failure", {
   breaker_reset()
   testthat::local_mocked_bindings(

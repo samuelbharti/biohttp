@@ -226,18 +226,36 @@ perform_text <- function(req, source = "API", secret_query = NULL) {
 # Assemble a GET request from a base URL, an optional path, and a query. Blank
 # query values are dropped so a request never sends "param=" with nothing after
 # it, which some sources treat as a filter on the empty string.
+#
+# A value with several elements, such as fields = c("symbol", "name"), is sent
+# as one comma-separated parameter, the form MyGene.info and UniProt take.
+# httr2 raises on it by default, and that error escaped get_json() as a
+# condition (#61).
 build_get <- function(base_url, path, query) {
   req <- httr2::request(base_url)
   if (!is.null(path)) {
     req <- httr2::req_url_path_append(req, path)
   }
   if (length(query)) {
+    query <- lapply(query, drop_blank_elements)
     query <- query[!vapply(query, is_blank, logical(1))]
   }
   if (length(query)) {
-    req <- do.call(httr2::req_url_query, c(list(req), query))
+    req <- do.call(
+      httr2::req_url_query,
+      c(list(req), query, list(.multi = "comma"))
+    )
   }
   req
+}
+
+# The blank elements of a multi-valued query value, removed, so
+# c("symbol", NA) sends "symbol" and not "symbol,NA".
+drop_blank_elements <- function(x) {
+  if (length(x) < 2L) {
+    return(x)
+  }
+  x[!vapply(x, is_blank, logical(1))]
 }
 
 #' GET a JSON endpoint
@@ -247,7 +265,9 @@ build_get <- function(base_url, path, query) {
 #'
 #' @param base_url The service's base URL.
 #' @param path An optional path appended to `base_url`.
-#' @param query A named list of query parameters. Blank values are dropped.
+#' @param query A named list of query parameters. Blank values are dropped. A
+#'   value with several elements, such as `fields = c("symbol", "name")`, is
+#'   sent as one comma-separated parameter.
 #' @param source A friendly label for the service.
 #' @param timeout Seconds before the request is abandoned.
 #' @param max_tries Total attempts, including the first.
