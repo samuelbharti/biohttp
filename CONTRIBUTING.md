@@ -17,11 +17,11 @@ check that the change fits inside these lines:
 
 ## Dependencies
 
-`Imports` is `httr2`, `cachem`, `curl`, `jsonlite`, `rlang`, and `tools`. That
-is a hard constraint, not a preference. Every downstream package and app
-inherits this list, so anything added here is added everywhere. A test asserts
-the list, so adding one fails the suite on purpose. Adding a dependency is a
-discussion on an issue first, not a commit.
+`Imports` is `httr2`, `cachem`, `curl`, `jsonlite`, `rlang`, `stats`, and
+`tools`. That is a hard constraint, not a preference. Every downstream package
+and app inherits this list, so anything added here is added everywhere. A test
+asserts the list, so adding one fails the suite on purpose. Adding a dependency
+is a discussion on an issue first, not a commit.
 
 The constraint is about what a consumer inherits, so a base package that ships
 with R is not what it guards against. `tools` below is declared on that reading.
@@ -38,6 +38,9 @@ matching the encoder httr2 builds query strings with. It is already a hard
 `tools` is there because `cache_dir()` calls `tools::R_user_dir()`. It ships
 with R itself, so it costs a consumer nothing either; it is declared because
 `R CMD check` requires a declaration for anything reached with `::`.
+
+`stats` is there because the batched retry calls `stats::runif()` to spread
+its backoff. It ships with R too.
 
 ## No compiled code
 

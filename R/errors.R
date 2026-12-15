@@ -184,8 +184,9 @@ http_error_message <- function(
 #' @section Partial data:
 #' A GraphQL response can carry data and errors together: when one field
 #' fails, the others still resolve, and the failed one is `null` in `data`
-#' with an entry in `errors` that names it in `path`. An aliased batch query
-#' that names one unknown gene comes back this way. With `partial = TRUE`, a
+#' with an entry in `errors`. The GraphQL spec has that entry name the field
+#' in `path`, though not every service sends one. gnomAD answers an aliased
+#' batch query that names one unknown gene this way, without a `path`. With `partial = TRUE`, a
 #' response whose `data` is not `null` passes, and [graphql_field_errors()]
 #' lists the fields that failed. Only a response with no `data` at all is an
 #' error.
@@ -249,7 +250,8 @@ graphql_error <- function(res, source = "API", partial = FALSE) {
 #' @return A data frame with one row per error and two character columns.
 #'   `message` is the error's message. `path` joins the error's path with
 #'   dots, such as `"g2"` or `"gene.variants.3"`, and is `NA` for an error
-#'   with no path, such as a syntax error. Zero rows when there are no errors.
+#'   with no path, such as a syntax error or an error from a service that
+#'   leaves it out. Zero rows when there are no errors.
 #'
 #' @examples
 #' res <- status_ok(data = list(

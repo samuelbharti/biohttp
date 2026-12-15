@@ -13,7 +13,8 @@ graphql_field_errors(res)
 A data frame with one row per error and two character columns.
 \code{message} is the error's message. \code{path} joins the error's path with
 dots, such as \code{"g2"} or \code{"gene.variants.3"}, and is \code{NA} for an error
-with no path, such as a syntax error. Zero rows when there are no errors.
+with no path, such as a syntax error or an error from a service that
+leaves it out. Zero rows when there are no errors.
 }
 \description{
 One row per entry in the response's \code{errors} array, so a caller can mark

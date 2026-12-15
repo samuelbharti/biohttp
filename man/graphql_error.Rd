@@ -36,8 +36,9 @@ The error messages go in \code{detail}, joined with \code{"; "}.
 
 A GraphQL response can carry data and errors together: when one field
 fails, the others still resolve, and the failed one is \code{null} in \code{data}
-with an entry in \code{errors} that names it in \code{path}. An aliased batch query
-that names one unknown gene comes back this way. With \code{partial = TRUE}, a
+with an entry in \code{errors}. The GraphQL spec has that entry name the field
+in \code{path}, though not every service sends one. gnomAD answers an aliased
+batch query that names one unknown gene this way, without a \code{path}. With \code{partial = TRUE}, a
 response whose \code{data} is not \code{null} passes, and \code{\link[=graphql_field_errors]{graphql_field_errors()}}
 lists the fields that failed. Only a response with no \code{data} at all is an
 error.

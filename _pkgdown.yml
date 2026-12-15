@@ -109,8 +109,9 @@ reference:
   - title: Rate limiting
     desc: >
       Pauses, one per host. If a source sends `Retry-After`, we use it. When a
-      host says you are asking too often, the batched path waits before it
-      tries again instead of going straight back in.
+      host says you are asking too often, the next call to it waits before it
+      goes back in, single or batched. A pause longer than
+      `BIOHTTP_RATELIMIT_MAX_PAUSE` is not waited out.
     contents:
       - ratelimit_record
       - ratelimit_wait
@@ -126,8 +127,9 @@ reference:
 
   - title: What the transport did
     desc: >
-      Counts per host. Use these if you want to know how much of a batch was a
-      second try, and how often a source pushed back.
+      Counts per host. Use these if you want to know how much of a run was a
+      second try, how often a source pushed back, and how many calls the cache
+      answered.
     contents:
       - transport_stats
       - transport_stats_reset
