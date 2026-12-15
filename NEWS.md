@@ -1,4 +1,7 @@
-# biohttp 0.1.3
+# biohttp 0.2.0
+
+0.1.3 was never released, so its changes ship here, with the fixes and
+features below.
 
 The batched path never retried anything, silently. `max_tries` was accepted
 by every batched entry point and did nothing once `req_perform_parallel()`
@@ -12,8 +15,8 @@ its whole retry budget on requests that never had a chance.
 
 * A retry pass in the batched path (`perform_many()` and its cached
   counterparts): after the first dispatch, only the requests that came back
-  `rate_limited`, `timeout`, or a 5xx are sent again, up to `max_tries`. A
-  settled answer is never retried.
+  `rate_limited`, `timeout`, a 5xx, or with no response at all are sent
+  again, up to `max_tries`. A settled answer is never retried.
 * `ratelimit_record()`, `ratelimit_wait()`, and `ratelimit_reset()`: a
   per-host pause, separate from the circuit breaker, set from a 429 or
   503's `Retry-After` (or a default when there is none) and honored before
@@ -26,6 +29,27 @@ its whole retry budget on requests that never had a chance.
 * `envelope()` (and `status_rate_limited()`) gain a `retry_after` field,
   read from the response's `Retry-After` header, `NA_real_` when there was
   none.
+* Single calls use the same rate-limit pauses. `perform()` and every wrapper
+  over it wait out a host's pause before sending, and record one after a 429
+  or a 503.
+* `BIOHTTP_RATELIMIT_MAX_PAUSE`, 60 seconds by default, caps the wait a
+  `Retry-After` can impose. A longer one is not waited out: the call returns
+  `rate_limited` at once, with the requested wait in `retry_after` (#58).
+* `stale`, an argument of `cached()` and every wrapper. With `stale = TRUE`,
+  an expired success comes back with status `stale` when its refresh fails,
+  and `detail` says how old it is and why the refresh failed.
+* `post_form()` and `post_form_many()`, for an endpoint that takes a form
+  body, such as NCBI E-utilities with an ID list too long for a URL.
+* `graphql_error()` gains `partial`. With `partial = TRUE`, a response that
+  carries data next to its field errors passes. `graphql_field_errors()`
+  lists those errors with their paths (#49).
+* `curl_options`, an argument of `req_defaults()` and every wrapper, passed to
+  `httr2::req_options()` and kept out of the cache key. A host whose replies
+  HTTP/2 refuses can be asked for HTTP/1.1 with
+  `curl_options = list(http_version = 2L)` (#50).
+* `transport_stats()` counts single calls too, retries made inside httr2
+  included, and gains a `cache_hits` column.
+* `BIOHTTP_CALLER_VERSION` sets the caller's version in the user agent.
 
 ## Changed
 
@@ -36,6 +60,42 @@ its whole retry budget on requests that never had a chance.
 * The breaker's rule is unchanged: a 429 still proves the host is
   reachable and still clears its failure count. Pacing a rate-limited host
   is the new ledger's job, not a reason to take the host out of rotation.
+* `user_agent()` names the caller and biohttp as two product tokens, such as
+  `my-shiny-app/1.2.0 biohttp/0.2.0 (+url; mailto:email)`. A caller with no
+  version used to be sent with biohttp's version as its own (#62).
+* For a 4xx or a 5xx, `detail` keeps up to 300 characters of what the
+  service said, its `message`, `error` or `detail` field when the body is
+  JSON. Credentials in `secret_query` are redacted from it. `error` is
+  unchanged (#52).
+* `graphql_error()` puts the error messages in `detail`, and an empty
+  `errors` array is no longer an error.
+* `get_json_many()` and `get_text_many()` take the batch size from the longer
+  of `path` and `queries`, and use a length-1 `queries` for every request. A
+  batch of files that differ only by path needs no queries (#60).
+* A query or form value with several elements is sent as one comma-separated
+  value. It used to raise out of `get_json()` (#61).
+* httr2 1.1.1 or later is required, for `max_active` and the token-bucket
+  `req_throttle()` (#56).
+* The cache schema moves to 2, so 0.2.0 and 0.1.2 never read each other's
+  disk entries. A shared disk cache starts cold once after the upgrade (#51).
+
+## Fixed
+
+* `pluck_at()` steps into an array by position, so
+  `pluck_at(body, "hits", 1, "symbol")` works (#54).
+* A 2xx with no body, such as a 204, is `no_data`. It came back as an
+  unreadable-body `error` (#55).
+* Single calls retry a timeout or a dropped connection, the same as the
+  batched path (#59).
+* A retry pass that met a breaker the previous pass opened turned every
+  result into `skipped`. Each entry now keeps its last result (#63).
+* A 429 or 503 on the last batched pass, or with `max_tries = 1`, recorded no
+  pause, so the next batch went straight back in (#57).
+* A reply curl refuses, such as an HTTP/2 framing error, no longer counts
+  against the host's breaker. The host answered (#50).
+* Processes that share a disk cache directory no longer remove each other's
+  probe entry and fall back to memory. A process that does fall back says so
+  once (#48).
 
 # biohttp 0.1.2
 
