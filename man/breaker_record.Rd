@@ -24,7 +24,8 @@ the breaker for the cooldown window.
 \details{
 Pass \code{reachable = TRUE} for any response in hand, including a 5xx and
 including a 2xx whose body will not parse. Only a genuine transport failure
-is \code{FALSE}.
+is \code{FALSE}. \code{\link[=perform]{perform()}} also counts a reply that curl refused, such as an
+HTTP/2 framing error, as reachable, because the host did answer.
 }
 \examples{
 breaker_reset()

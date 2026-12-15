@@ -15,7 +15,8 @@ post_json_many(
   max_active = 6,
   progress = FALSE,
   secret_query = NULL,
-  ttl = NULL
+  ttl = NULL,
+  curl_options = NULL
 )
 }
 \arguments{
@@ -49,6 +50,9 @@ every request in the batch at dispatch. See \code{\link[=redact_secrets]{redact_
 \item{ttl}{Seconds a cached success stays fresh, applied to every entry in
 the batch. \code{NULL}, the default, means the configured lifetime from
 \code{BIOHTTP_CACHE_TTL}. See \code{\link[=cached]{cached()}}.}
+
+\item{curl_options}{An optional named list of curl options, passed to
+\code{\link[httr2:req_options]{httr2::req_options()}}. See \code{\link[=req_defaults]{req_defaults()}}.}
 }
 \value{
 A list of envelopes, the same length and order as \code{bodies}.

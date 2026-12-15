@@ -123,6 +123,11 @@ is_transient <- function(resp) {
 #'   httr2 token buckets are per process, so a realm keyed on the host gives one
 #'   honest bucket per host. Defaults to the request's own host.
 #' @param user_agent The User-Agent string. See [user_agent()].
+#' @param curl_options An optional named list of curl options, passed to
+#'   [httr2::req_options()]. They change how a request travels, not what it
+#'   asks for, so they are not part of the cache key. A host whose replies
+#'   HTTP/2 refuses can be asked for HTTP/1.1 with
+#'   `list(http_version = 2L)`.
 #'
 #' @return The request, with the options applied.
 #'
@@ -142,7 +147,8 @@ req_defaults <- function(
   max_tries = 3,
   headers = NULL,
   throttle = NULL,
-  user_agent = default_user_agent()
+  user_agent = default_user_agent(),
+  curl_options = NULL
 ) {
   req <- httr2::req_timeout(req, timeout)
   # retry_on_failure covers a timeout or a dropped connection. Without it
@@ -164,6 +170,9 @@ req_defaults <- function(
       fill_time_s = throttle$fill_time_s %||% 1,
       realm = throttle$realm %||% url_host(req$url)
     )
+  }
+  if (length(curl_options) > 0) {
+    req <- do.call(httr2::req_options, c(list(req), curl_options))
   }
   if (!is.null(headers) && length(headers) > 0) {
     req <- do.call(

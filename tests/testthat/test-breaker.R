@@ -58,3 +58,53 @@ test_that("url_host falls back rather than erroring on an unparsable url", {
   expect_identical(url_host("https://example.org/a/b?c=1"), "example.org")
   expect_identical(url_host(""), "unknown-host")
 })
+
+test_that("a reply curl refused does not count against the host (#50)", {
+  breaker_reset()
+  # The shape httr2 raises for an HTTP/2 framing error: its own failure, with
+  # curl's condition as the parent.
+  framing <- rlang::error_cnd(
+    "curl_error_http2_stream",
+    message = "Stream error in the HTTP/2 framing layer"
+  )
+  testthat::local_mocked_bindings(
+    req_perform = function(req, ...) {
+      rlang::abort(
+        "Failed to perform HTTP request.",
+        class = c("httr2_failure", "httr2_error"),
+        parent = framing
+      )
+    },
+    .package = "httr2"
+  )
+  req <- req_defaults(httr2::request("https://h2.test/x"), max_tries = 1)
+
+  for (i in seq_len(breaker_threshold() + 1L)) {
+    res <- perform(req, "InterPro")
+  }
+
+  expect_identical(res$status, "error")
+  expect_false(breaker_open("h2.test"))
+  expect_match(res$detail, "http_version = 2L", fixed = TRUE)
+  breaker_reset()
+})
+
+test_that("a plain transport failure still counts against the host", {
+  breaker_reset()
+  refused <- rlang::error_cnd(
+    "curl_error_couldnt_connect",
+    message = "Could not connect to server"
+  )
+  expect_false(is_malformed_reply(refused))
+  expect_true(is_malformed_reply(
+    rlang::error_cnd(
+      "httr2_failure",
+      message = "x",
+      parent = rlang::error_cnd(
+        "curl_error_weird_server_reply",
+        message = "Weird server reply"
+      )
+    )
+  ))
+  expect_false(is_malformed_reply(simpleError("Timeout was reached")))
+})

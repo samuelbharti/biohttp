@@ -32,6 +32,29 @@ url_host <- function(url) {
   if (is.null(h) || !nzchar(h)) "unknown-host" else h
 }
 
+# A reply the server sent and curl refused, such as a 204 that carries a
+# Content-Length over HTTP/2 (#50). The host answered, so this is not a failure
+# to reach it, and counting it would cut off every service on the same host.
+# httr2 wraps curl's condition, so the chain of parents is searched.
+MALFORMED_REPLY_CLASSES <- c(
+  "curl_error_http2",
+  "curl_error_http2_stream",
+  "curl_error_weird_server_reply"
+)
+
+is_malformed_reply <- function(cond) {
+  for (depth in 1:10) {
+    if (is.null(cond)) {
+      return(FALSE)
+    }
+    if (inherits(cond, MALFORMED_REPLY_CLASSES)) {
+      return(TRUE)
+    }
+    cond <- if (is.list(cond)) cond$parent else NULL
+  }
+  FALSE
+}
+
 breaker_state <- function(host) {
   breaker[[host]] %||% list(fails = 0L, tripped_until = 0)
 }
@@ -65,7 +88,8 @@ breaker_open <- function(host, now = as.numeric(Sys.time())) {
 #'
 #' Pass `reachable = TRUE` for any response in hand, including a 5xx and
 #' including a 2xx whose body will not parse. Only a genuine transport failure
-#' is `FALSE`.
+#' is `FALSE`. [perform()] also counts a reply that curl refused, such as an
+#' HTTP/2 framing error, as reachable, because the host did answer.
 #'
 #' @param host A hostname.
 #' @param reachable Whether an HTTP response arrived.

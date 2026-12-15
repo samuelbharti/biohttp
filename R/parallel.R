@@ -320,7 +320,8 @@ build_get_many <- function(
   timeout,
   max_tries,
   headers,
-  throttle
+  throttle,
+  curl_options
 ) {
   n <- max(length(path), length(queries))
   paths <- recycle_arg(path, n, "path")
@@ -331,7 +332,14 @@ build_get_many <- function(
   }
   lapply(seq_len(n), function(i) {
     req <- build_get(base_url, paths[[i]], queries[[i]])
-    req_defaults(req, timeout, max_tries, headers, throttle)
+    req_defaults(
+      req,
+      timeout,
+      max_tries,
+      headers,
+      throttle,
+      curl_options = curl_options
+    )
   })
 }
 
@@ -408,6 +416,7 @@ cached_many <- function(
 #'   same query for every request. Blank values are dropped from each. The
 #'   batch has one request per entry in the longer of `path` and `queries`.
 #' @inheritParams perform_many
+#' @inheritParams get_json
 #' @param timeout Seconds before a request is abandoned.
 #' @param max_tries Total attempts, including the first. A retry pass
 #'   re-sends only the entries that came back `rate_limited`, `timeout`, a
@@ -455,7 +464,8 @@ get_json_many <- function(
   max_active = 6,
   progress = FALSE,
   secret_query = NULL,
-  ttl = NULL
+  ttl = NULL,
+  curl_options = NULL
 ) {
   reqs <- build_get_many(
     base_url,
@@ -464,7 +474,8 @@ get_json_many <- function(
     timeout,
     max_tries,
     headers,
-    throttle
+    throttle,
+    curl_options
   )
   keys <- vapply(
     reqs,
@@ -535,7 +546,8 @@ get_text_many <- function(
   max_active = 6,
   progress = FALSE,
   secret_query = NULL,
-  ttl = NULL
+  ttl = NULL,
+  curl_options = NULL
 ) {
   reqs <- build_get_many(
     base_url,
@@ -544,7 +556,8 @@ get_text_many <- function(
     timeout,
     max_tries,
     headers,
-    throttle
+    throttle,
+    curl_options
   )
   keys <- vapply(
     reqs,
@@ -617,11 +630,19 @@ post_json_many <- function(
   max_active = 6,
   progress = FALSE,
   secret_query = NULL,
-  ttl = NULL
+  ttl = NULL,
+  curl_options = NULL
 ) {
   reqs <- lapply(bodies, function(body) {
     req <- httr2::req_body_json(httr2::request(url), body)
-    req_defaults(req, timeout, max_tries, headers, throttle)
+    req_defaults(
+      req,
+      timeout,
+      max_tries,
+      headers,
+      throttle,
+      curl_options = curl_options
+    )
   })
   keys <- vapply(
     bodies,

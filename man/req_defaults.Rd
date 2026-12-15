@@ -10,7 +10,8 @@ req_defaults(
   max_tries = 3,
   headers = NULL,
   throttle = NULL,
-  user_agent = default_user_agent()
+  user_agent = default_user_agent(),
+  curl_options = NULL
 )
 }
 \arguments{
@@ -27,6 +28,12 @@ httr2 token buckets are per process, so a realm keyed on the host gives one
 honest bucket per host. Defaults to the request's own host.}
 
 \item{user_agent}{The User-Agent string. See \code{\link[=user_agent]{user_agent()}}.}
+
+\item{curl_options}{An optional named list of curl options, passed to
+\code{\link[httr2:req_options]{httr2::req_options()}}. They change how a request travels, not what it
+asks for, so they are not part of the cache key. A host whose replies
+HTTP/2 refuses can be asked for HTTP/1.1 with
+\code{list(http_version = 2L)}.}
 }
 \value{
 The request, with the options applied.

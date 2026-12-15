@@ -131,7 +131,18 @@ classify_result <- function(
   secret_query = NULL
 ) {
   if (inherits(resp, "condition")) {
-    breaker_record(host, reachable = FALSE)
+    malformed <- is_malformed_reply(resp)
+    breaker_record(host, reachable = malformed)
+    detail <- if (malformed) {
+      paste0(
+        source,
+        " sent a reply curl refused: ",
+        conditionMessage(resp),
+        "\nTo ask for HTTP/1.1, pass curl_options = list(http_version = 2L)."
+      )
+    } else {
+      paste0("Could not reach ", source, ": ", conditionMessage(resp))
+    }
     return(envelope(
       classify_condition(resp),
       source = source,
@@ -139,10 +150,7 @@ classify_result <- function(
       error = http_error_message(source, condition = resp),
       # A curl failure message normally carries the URL that failed, which is
       # the one place a query-string credential can still surface.
-      detail = redact_secrets(
-        paste0("Could not reach ", source, ": ", conditionMessage(resp)),
-        secret_query
-      )
+      detail = redact_secrets(detail, secret_query)
     ))
   }
   http <- httr2::resp_status(resp)
@@ -279,6 +287,8 @@ drop_blank_elements <- function(x) {
 #'   response. See [redact_secrets()].
 #' @param ttl Seconds a cached success stays fresh. `NULL`, the default, means
 #'   the configured lifetime from `BIOHTTP_CACHE_TTL`. See [cached()].
+#' @param curl_options An optional named list of curl options, passed to
+#'   [httr2::req_options()]. See [req_defaults()].
 #'
 #' @return An envelope. See [envelope()].
 #'
@@ -313,10 +323,18 @@ get_json <- function(
   headers = NULL,
   throttle = NULL,
   secret_query = NULL,
-  ttl = NULL
+  ttl = NULL,
+  curl_options = NULL
 ) {
   req <- build_get(base_url, path, query)
-  req <- req_defaults(req, timeout, max_tries, headers, throttle)
+  req <- req_defaults(
+    req,
+    timeout,
+    max_tries,
+    headers,
+    throttle,
+    curl_options = curl_options
+  )
   # req$url holds no secret, so neither does the key. That is the point: a
   # rate-limit credential must not partition the cache. See R/secrets.R.
   key <- cache_key(source, paste0("GET ", req$url), list(headers = headers))
@@ -361,10 +379,18 @@ post_json <- function(
   headers = NULL,
   throttle = NULL,
   secret_query = NULL,
-  ttl = NULL
+  ttl = NULL,
+  curl_options = NULL
 ) {
   req <- httr2::req_body_json(httr2::request(url), body)
-  req <- req_defaults(req, timeout, max_tries, headers, throttle)
+  req <- req_defaults(
+    req,
+    timeout,
+    max_tries,
+    headers,
+    throttle,
+    curl_options = curl_options
+  )
   key <- cache_key(
     source,
     paste0("POST ", url),
@@ -415,10 +441,18 @@ get_text <- function(
   headers = NULL,
   throttle = NULL,
   secret_query = NULL,
-  ttl = NULL
+  ttl = NULL,
+  curl_options = NULL
 ) {
   req <- build_get(base_url, path, query)
-  req <- req_defaults(req, timeout, max_tries, headers, throttle)
+  req <- req_defaults(
+    req,
+    timeout,
+    max_tries,
+    headers,
+    throttle,
+    curl_options = curl_options
+  )
   key <- cache_key(
     source,
     paste0("GET_TEXT ", req$url),
