@@ -27,6 +27,9 @@ test_that("Imports stays at cachem, curl, httr2, jsonlite, rlang, stats, and too
   desc <- system.file("DESCRIPTION", package = "biohttp")
   imports <- read.dcf(desc, "Imports")[[1]]
   declared <- trimws(strsplit(imports, ",")[[1]])
+  # Package names only. A version floor such as "httr2 (>= 1.1.1)" is not a
+  # new dependency.
+  declared <- trimws(sub("\\(.*\\)", "", declared))
 
   expect_setequal(
     declared,
