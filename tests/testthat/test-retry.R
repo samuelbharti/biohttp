@@ -13,6 +13,9 @@
 
 app_process <- function() {
   skip_if_not_installed("webfakes")
+  # Every server here is 127.0.0.1, so a pause one test records would hold up
+  # the next.
+  ratelimit_reset()
 
   app <- webfakes::new_app()
   app$locals$flaky <- 0L
@@ -27,6 +30,34 @@ app_process <- function() {
     res$set_status(code)$send_json(list(attempts = n), auto_unbox = TRUE)
   })
 
+  # Too slow the first time, quick after. Only a retry on a transport failure
+  # gets an answer out of it. The server handles one request at a time, so the
+  # first wait has ended before httr2's backoff (at least 1 second) is over.
+  app$locals$slow <- 0L
+  app$get("/slow", function(req, res) {
+    req$app$locals$slow <- req$app$locals$slow + 1L
+    if (req$app$locals$slow == 1L) {
+      Sys.sleep(1)
+    }
+    res$set_status(200)$send_json(
+      list(attempts = req$app$locals$slow),
+      auto_unbox = TRUE
+    )
+  })
+
+  app$locals$always503 <- 0L
+  app$get("/always503", function(req, res) {
+    req$app$locals$always503 <- req$app$locals$always503 + 1L
+    res$set_status(503)$send_json(list(), auto_unbox = TRUE)
+  })
+
+  app$locals$limited <- 0L
+  app$get("/limited", function(req, res) {
+    req$app$locals$limited <- req$app$locals$limited + 1L
+    res$set_header("Retry-After", "3600")
+    res$set_status(429)$send_json(list(), auto_unbox = TRUE)
+  })
+
   app$get("/dead", function(req, res) {
     req$app$locals$dead <- req$app$locals$dead + 1L
     res$set_status(404)$send_json(
@@ -39,7 +70,12 @@ app_process <- function() {
   # HTTP rather than sharing a variable.
   app$get("/count", function(req, res) {
     res$set_status(200)$send_json(
-      list(flaky = req$app$locals$flaky, dead = req$app$locals$dead),
+      list(
+        flaky = req$app$locals$flaky,
+        dead = req$app$locals$dead,
+        limited = req$app$locals$limited,
+        always503 = req$app$locals$always503
+      ),
       auto_unbox = TRUE
     )
   })
@@ -57,6 +93,7 @@ test_that("a transient 503 is retried even though req_error is disarmed", {
   on.exit(try(proc$stop(), silent = TRUE), add = TRUE)
   breaker_reset()
   cache_reset()
+  transport_stats_reset()
 
   res <- perform(
     req_defaults(
@@ -69,6 +106,85 @@ test_that("a transient 503 is retried even though req_error is disarmed", {
 
   expect_identical(res$status, "ok")
   expect_equal(seen(proc)$flaky, 3)
+  # Two retries inside httr2, both counted.
+  st <- transport_stats()
+  expect_identical(st$dispatched, 3L)
+  expect_identical(st$retried, 2L)
+  transport_stats_reset()
+})
+
+test_that("a timeout is retried in a single call (#59)", {
+  # The server is busy with the first request for a second, so the retry has
+  # to wait longer than that.
+  withr::local_envvar(BIOHTTP_RETRY_BASE_PAUSE = "1.5")
+  proc <- app_process()
+  on.exit(try(proc$stop(), silent = TRUE), add = TRUE)
+  breaker_reset()
+  cache_reset()
+
+  transport_stats_reset()
+  req <- req_defaults(
+    httr2::request(proc$url("/slow")),
+    max_tries = 2,
+    timeout = 0.3
+  )
+
+  res <- perform(req, "Slow")
+
+  expect_identical(res$status, "ok")
+  expect_equal(res$data$attempts, 2)
+  st <- transport_stats()
+  expect_identical(st$dispatched, 2L)
+  expect_identical(st$retried, 1L)
+  transport_stats_reset()
+})
+
+test_that("a call that keeps failing sends max_tries requests, no more", {
+  proc <- app_process()
+  on.exit(try(proc$stop(), silent = TRUE), add = TRUE)
+  breaker_reset()
+  cache_reset()
+  transport_stats_reset()
+
+  res <- perform(
+    req_defaults(
+      httr2::request(proc$url("/always503")),
+      max_tries = 2,
+      timeout = 10
+    ),
+    "Down"
+  )
+
+  expect_identical(res$http, 503L)
+  expect_equal(seen(proc)$always503, 2)
+  st <- transport_stats()
+  expect_identical(st$dispatched, 2L)
+  expect_identical(st$retried, 1L)
+  transport_stats_reset()
+  ratelimit_reset()
+})
+
+test_that("a Retry-After past the ceiling comes back at once (#58)", {
+  proc <- app_process()
+  on.exit(try(proc$stop(), silent = TRUE), add = TRUE)
+  breaker_reset()
+  cache_reset()
+
+  started <- Sys.time()
+  res <- perform(
+    req_defaults(
+      httr2::request(proc$url("/limited")),
+      max_tries = 3,
+      timeout = 10
+    ),
+    "Limited"
+  )
+
+  expect_identical(res$status, "rate_limited")
+  expect_equal(res$retry_after, 3600)
+  expect_equal(seen(proc)$limited, 1)
+  expect_lt(as.numeric(Sys.time() - started, units = "secs"), 10)
+  ratelimit_reset()
 })
 
 test_that("a 404 is not retried, because it is a settled answer", {

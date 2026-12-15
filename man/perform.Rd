@@ -25,13 +25,29 @@ outcome, so a caller branches on \code{res$status} and writes no \code{tryCatch(
 its own.
 }
 \details{
+For a 4xx or a 5xx, \code{detail} carries up to 300 characters of what the
+service said: its \code{message}, \code{error} or \code{detail} field when the body is
+JSON, otherwise the text with any HTML tags removed. Credentials passed in
+\code{secret_query} or in a redacted header are removed from it.
+
 Short-circuits to a \code{skipped} envelope without sending anything when the
 host's breaker is open. See \code{\link[=breaker_open]{breaker_open()}}.
 
-The request must have been through \code{\link[=req_defaults]{req_defaults()}}, which disarms httr2's
+Prepare the request with \code{\link[=req_defaults]{req_defaults()}} first, which disarms httr2's
 error raising. Without that, \code{req_perform()} throws on a non-2xx and a
 perfectly reachable host is recorded as a transport failure.
 }
+\section{Rate limits}{
+
+Before sending, the call waits out any pause recorded for the host (see
+\code{\link[=ratelimit_wait]{ratelimit_wait()}}). A pause longer than \code{BIOHTTP_RATELIMIT_MAX_PAUSE} (60
+seconds by default) is not waited out: the call returns \code{rate_limited} at
+once, with the remaining wait in \code{retry_after}. Once such a pause has held
+for that long, the next call goes out to see whether the host is back. A
+429 or a 503 records a pause for the next call to the same host, from
+\code{Retry-After} when the response sent one.
+}
+
 \examples{
 breaker_reset()
 req <- req_defaults(httr2::request("https://mock.test/x"))

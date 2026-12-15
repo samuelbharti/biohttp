@@ -9,7 +9,10 @@ pluck_at(x, ..., default = NULL)
 \arguments{
 \item{x}{A list, usually a parsed JSON body.}
 
-\item{...}{Keys to follow, outermost first.}
+\item{...}{Keys to follow, outermost first. A name for an object, a
+number for a position in an array, so \verb{"hits", 1, "symbol"} reads the
+symbol of the first hit. Inside an object, a number is read as a name,
+so \verb{"result", 672, "name"} reads the record NCBI keys by the ID 672.}
 
 \item{default}{Returned when any level of the path is missing or \code{NULL}.}
 }
@@ -26,5 +29,9 @@ one buried in \verb{if (!is.null(...))}.
 body <- list(data = list(gene = list(symbol = "BRCA1")))
 pluck_at(body, "data", "gene", "symbol")
 pluck_at(body, "data", "variant", "id", default = NA_character_)
+
+hits <- list(hits = list(list(symbol = "BRCA1"), list(symbol = "BRCA2")))
+pluck_at(hits, "hits", 2, "symbol")
+pluck_at(hits, "hits", 3, "symbol", default = NA_character_)
 
 }

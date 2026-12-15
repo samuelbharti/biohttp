@@ -70,19 +70,29 @@ A host with an open breaker is never dispatched to, and every one of its
 requests comes back \code{skipped}. But once a batch is in flight, a failure on the
 first request cannot short-circuit the rest, because they have already been
 sent. Transport failures within a batch are recorded, so they take effect on
-the next call rather than the current one.
+the next pass or the next call. When a pass opens the breaker, no further
+pass is sent, and each request keeps the result of its last attempt.
 }
 
 \section{Retry over failed indices, not the whole batch}{
 
 httr2 documents \code{req_retry()} as not firing under \code{req_perform_parallel()},
 so this function drives its own: a pass after the first re-sends only the
-requests that came back \code{rate_limited}, \code{timeout}, or a 5xx. A settled
-answer (\code{ok}, \code{no_data}, any other 4xx) is never retried. Before a retry
-pass, the host's recorded pause is honored (see \code{\link[=ratelimit_wait]{ratelimit_wait()}}), set
-from that pass's \code{Retry-After} when a 429 or 503 sent one, or an
-exponential backoff otherwise. See \code{\link[=transport_stats]{transport_stats()}} to see what a call
-actually dispatched.
+requests that came back \code{rate_limited}, \code{timeout}, a 5xx, or with no
+response at all. A settled answer (\code{ok}, \code{no_data}, any other 4xx) is never
+retried, and neither is a failure that would only repeat, such as a host
+name that does not resolve. Before a retry pass, the host's recorded pause
+is honored (see \code{\link[=ratelimit_wait]{ratelimit_wait()}}), set from that pass's \code{Retry-After}
+when a 429 or 503 sent one, or an exponential backoff otherwise, starting
+at \code{BIOHTTP_RETRY_BASE_PAUSE} seconds (2 by default). A 429 or 503 on the last
+pass also records a pause, so the next call to the same host waits it out.
+\code{\link[=transport_stats]{transport_stats()}} shows what a call actually dispatched.
+
+A pause longer than \code{BIOHTTP_RATELIMIT_MAX_PAUSE} (60 seconds by default)
+is not waited out. When the host's pause is already that long, nothing is
+sent and every request comes back \code{rate_limited}, with the remaining wait
+in \code{retry_after}. When a pass asks for that long a wait, the batch stops
+and each request keeps its last result.
 }
 
 \examples{

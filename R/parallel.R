@@ -65,17 +65,27 @@ group_by_host <- function(hosts) {
 #' requests comes back `skipped`. But once a batch is in flight, a failure on the
 #' first request cannot short-circuit the rest, because they have already been
 #' sent. Transport failures within a batch are recorded, so they take effect on
-#' the next call rather than the current one.
+#' the next pass or the next call. When a pass opens the breaker, no further
+#' pass is sent, and each request keeps the result of its last attempt.
 #'
 #' @section Retry over failed indices, not the whole batch:
 #' httr2 documents `req_retry()` as not firing under `req_perform_parallel()`,
 #' so this function drives its own: a pass after the first re-sends only the
-#' requests that came back `rate_limited`, `timeout`, or a 5xx. A settled
-#' answer (`ok`, `no_data`, any other 4xx) is never retried. Before a retry
-#' pass, the host's recorded pause is honored (see [ratelimit_wait()]), set
-#' from that pass's `Retry-After` when a 429 or 503 sent one, or an
-#' exponential backoff otherwise. See [transport_stats()] to see what a call
-#' actually dispatched.
+#' requests that came back `rate_limited`, `timeout`, a 5xx, or with no
+#' response at all. A settled answer (`ok`, `no_data`, any other 4xx) is never
+#' retried, and neither is a failure that would only repeat, such as a host
+#' name that does not resolve. Before a retry pass, the host's recorded pause
+#' is honored (see [ratelimit_wait()]), set from that pass's `Retry-After`
+#' when a 429 or 503 sent one, or an exponential backoff otherwise, starting
+#' at `BIOHTTP_RETRY_BASE_PAUSE` seconds (2 by default). A 429 or 503 on the last
+#' pass also records a pause, so the next call to the same host waits it out.
+#' [transport_stats()] shows what a call actually dispatched.
+#'
+#' A pause longer than `BIOHTTP_RATELIMIT_MAX_PAUSE` (60 seconds by default)
+#' is not waited out. When the host's pause is already that long, nothing is
+#' sent and every request comes back `rate_limited`, with the remaining wait
+#' in `retry_after`. When a pass asks for that long a wait, the batch stops
+#' and each request keeps its last result.
 #'
 #' @param reqs A list of httr2 requests, each prepared with [req_defaults()].
 #' @param source A friendly label for the service, used in the user-facing
@@ -145,7 +155,7 @@ perform_many_with <- function(
   read_body,
   secret_query = NULL,
   max_tries = 1L,
-  base_pause = 2,
+  base_pause = retry_base_pause(),
   sleep = Sys.sleep
 ) {
   out <- vector("list", length(reqs))
@@ -165,19 +175,40 @@ perform_many_with <- function(
       # pass. A transport failure recorded during an earlier pass can still
       # open it before the next.
       if (breaker_open(host)) {
-        for (i in todo) {
-          out[[i]] <- status_skipped(
-            source = source,
-            detail = paste0(host, " breaker open")
-          )
+        # On the first pass nothing was sent, so each entry is skipped. On a
+        # later pass each entry keeps what its last attempt got, such as the
+        # timeouts that opened the breaker (#63).
+        if (pass == 1L) {
+          for (i in todo) {
+            out[[i]] <- status_skipped(
+              source = source,
+              detail = paste0(host, " breaker open")
+            )
+          }
         }
-        todo <- integer(0)
         break
       }
-      # A no-op on the first pass, when nothing has recorded a pause yet.
-      # On a retry pass this is where a 429's Retry-After from the previous
-      # pass is actually honored.
-      ratelimit_wait(host, sleep = sleep)
+      # A pause past the ceiling is not waited out (#58). On the first pass
+      # nothing goes out and each entry comes back rate_limited, with the
+      # wait in retry_after, unless the pause has held long enough for a
+      # probe (see ratelimit_probe_due()). On a later pass each entry keeps
+      # its last result.
+      remaining <- ratelimit_remaining(host)
+      probing <- pause_too_long(remaining)
+      if (probing && (pass > 1L || !ratelimit_probe_due(host))) {
+        if (pass == 1L) {
+          for (i in todo) {
+            out[[i]] <- status_paused(source, host, remaining)
+          }
+        }
+        break
+      }
+      # A no-op when nothing has recorded a pause for the host. On a retry
+      # pass this is where a 429's Retry-After from the previous pass is
+      # actually honored.
+      if (!probing) {
+        ratelimit_wait(host, sleep = sleep)
+      }
       # on_error = "continue" is what keeps the contract: a transport failure
       # lands in the result list as a condition instead of aborting the batch, and
       # classify_result() already knows how to read that.
@@ -191,10 +222,20 @@ perform_many_with <- function(
         max_active = max_active
       )
       results <- lapply(seq_along(todo), function(k) {
-        classify_result(resps[[k]], source, host, read_body, secret_query)
+        classify_result(
+          resps[[k]],
+          source,
+          host,
+          read_body,
+          request_secrets(reqs[[todo[k]]], secret_query)
+        )
       })
       for (k in seq_along(todo)) {
         out[[todo[k]]] <- results[[k]]
+      }
+      limited <- vapply(results, asked_to_slow_down, logical(1))
+      if (probing && !any(limited)) {
+        ratelimit_clear(host)
       }
       transport_stats_record(
         host,
@@ -206,8 +247,29 @@ perform_many_with <- function(
           logical(1)
         ))
       )
-      retryable <- vapply(results, is_retryable_envelope, logical(1))
+      # A failure with no response is retried unless it would only repeat,
+      # the same rule perform() follows. See is_retryable_failure().
+      retryable <- vapply(
+        seq_along(todo),
+        function(k) {
+          if (inherits(resps[[k]], "condition")) {
+            is_retryable_failure(resps[[k]])
+          } else {
+            is_retryable_envelope(results[[k]])
+          }
+        },
+        logical(1)
+      )
       if (pass >= max_tries || !any(retryable)) {
+        # No pass follows, but the next call to this host would go out at
+        # once. A 429 or a 503 asked for a pause, so the ledger keeps it for
+        # that call (#57).
+        if (any(limited)) {
+          ratelimit_record(
+            host,
+            retry_after = longest_retry_after(results[limited])
+          )
+        }
         break
       }
       retry_after <- vapply(
@@ -217,7 +279,9 @@ perform_many_with <- function(
       )
       pause <- suppressWarnings(max(retry_after, na.rm = TRUE))
       if (!is.finite(pause) || pause <= 0) {
-        pause <- base_pause * 2^(pass - 1) * stats::runif(1, 0.8, 1.2)
+        # Only a wait the source asked for can end the batch at the ceiling,
+        # so the backoff stays under it.
+        pause <- failure_backoff(pass, base_pause)
       }
       ratelimit_record(host, retry_after = pause)
       todo <- todo[retryable]
@@ -228,13 +292,24 @@ perform_many_with <- function(
 
 # rate_limited and timeout are always worth another try. A 5xx classifies as
 # "error" with the code preserved in $http, so the retryable ones are named
-# explicitly here, matching is_transient() in request.R. Any other 4xx is a
-# settled answer (a 404 is no_data, not this) and is never retried.
+# explicitly here, matching is_transient() in request.R. An error with no HTTP
+# code is a transport failure, such as a dropped connection, which perform()
+# also retries (#59). The batch loop checks the condition first, so a failure
+# that would only repeat never reaches this. Any other 4xx is a settled answer
+# (a 404 is no_data, not this) and is never retried.
 is_retryable_envelope <- function(r) {
   r$status %in%
     c("rate_limited", "timeout") ||
     (identical(r$status, "error") &&
-      isTRUE(r$http %in% c(500L, 502L, 503L, 504L)))
+      (is.na(r$http) || r$http %in% c(500L, 502L, 503L, 504L)))
+}
+
+# The longest Retry-After among the envelopes, or NULL when none sent one, so
+# ratelimit_record() falls back to its default pause.
+longest_retry_after <- function(results) {
+  waits <- vapply(results, function(r) r$retry_after %||% NA_real_, numeric(1))
+  waits <- waits[!is.na(waits)]
+  if (length(waits) == 0L) NULL else max(waits)
 }
 
 # Recycle a length-1 argument across n requests, or pass through a vector that
@@ -260,6 +335,53 @@ recycle_arg <- function(x, n, what) {
   as.list(x)
 }
 
+# One GET per request, for get_json_many() and get_text_many(). The batch is as
+# long as the longer of `path` and `queries`, and a length-1 one of either is
+# used for every request. A batch of files that differ only by path passes no
+# queries at all (#60).
+#
+# An empty `queries` list is an empty batch, whatever `path` says. A caller who
+# builds queries from an empty gene list gets no requests back, as in 0.1.2,
+# and not one bare request to `path`.
+build_get_many <- function(
+  base_url,
+  path,
+  queries,
+  timeout,
+  max_tries,
+  headers,
+  throttle,
+  curl_options
+) {
+  n <- if (is.null(queries)) {
+    length(path)
+  } else if (length(queries) == 0L) {
+    0L
+  } else {
+    max(length(path), length(queries))
+  }
+  if (n == 0L) {
+    return(list())
+  }
+  paths <- recycle_arg(path, n, "path")
+  queries <- if (is.null(queries)) {
+    rep(list(list()), n)
+  } else {
+    recycle_arg(queries, n, "queries")
+  }
+  lapply(seq_len(n), function(i) {
+    req <- build_get(base_url, paths[[i]], queries[[i]])
+    req_defaults(
+      req,
+      timeout,
+      max_tries,
+      headers,
+      throttle,
+      curl_options = curl_options
+    )
+  })
+}
+
 # Split a keyed batch into cache hits and misses, perform only the misses, store
 # the successes, and merge everything back into the caller's order.
 #
@@ -276,11 +398,23 @@ cached_many <- function(
   read_body,
   secret_query = NULL,
   max_tries = 3,
-  ttl = NULL
+  ttl = NULL,
+  stale = FALSE
 ) {
   ttl <- check_ttl(ttl)
-  hits <- lapply(keys, cache_get)
-  miss <- which(vapply(hits, is.null, logical(1)))
+  found <- lapply(keys, cache_lookup, keep_expired = stale)
+  fresh <- vapply(found, function(h) !is.null(h) && h$fresh, logical(1))
+  hits <- vector("list", length(keys))
+  hits[fresh] <- lapply(found[fresh], function(h) h$value)
+  hit_hosts <- table(vapply(
+    reqs[fresh],
+    function(req) url_host(req$url),
+    character(1)
+  ))
+  for (host in names(hit_hosts)) {
+    transport_stats_record(host, cache_hits = hit_hosts[[host]])
+  }
+  miss <- which(!fresh)
   if (length(miss) == 0) {
     return(hits)
   }
@@ -306,7 +440,7 @@ cached_many <- function(
   # was never sent.
   slot <- match(miss_keys, miss_keys[distinct])
   for (k in seq_along(miss)) {
-    hits[[miss[k]]] <- fetched[[slot[k]]]
+    hits[[miss[k]]] <- serve_stale(found[[miss[k]]], fetched[[slot[k]]])
   }
   for (j in seq_along(send)) {
     # Same rule as cached(): only a success is ever stored.
@@ -328,22 +462,29 @@ cached_many <- function(
 #'
 #' @param base_url The service's base URL.
 #' @param path A path appended to `base_url`. Length 1 to use the same path for
-#'   every request, or one per entry in `queries`.
-#' @param queries A list of named lists, one per request. Blank values are
-#'   dropped from each.
+#'   every request, or one per request.
+#' @param queries A list of named lists, one per request. Length 1 to use the
+#'   same query for every request. Blank values are dropped from each. The
+#'   batch has one request per entry in the longer of `path` and `queries`.
+#'   `NULL`, the default, sends one request per `path` with no query. An empty
+#'   list is an empty batch.
 #' @inheritParams perform_many
+#' @inheritParams get_json
 #' @param timeout Seconds before a request is abandoned.
 #' @param max_tries Total attempts, including the first. A retry pass
-#'   re-sends only the entries that came back `rate_limited`, `timeout`, or
-#'   a 5xx, honoring `Retry-After` between passes. See the retry section on
+#'   re-sends only the entries that came back `rate_limited`, `timeout`, a
+#'   5xx, or with no response, honoring `Retry-After` between passes. See the retry section on
 #'   [perform_many()].
 #' @param headers A named list of headers, all marked sensitive.
 #' @param throttle A throttle spec. See [req_defaults()].
 #' @param ttl Seconds a cached success stays fresh, applied to every entry in
 #'   the batch. `NULL`, the default, means the configured lifetime from
 #'   `BIOHTTP_CACHE_TTL`. See [cached()].
+#' @param stale Whether an expired success is returned, with status `stale`,
+#'   for each entry whose refresh meets an outage. See [cached()].
 #'
-#' @return A list of envelopes, the same length and order as `queries`.
+#' @return A list of envelopes, one per request, in the order of `path` and
+#'   `queries`.
 #'
 #' @examples
 #' cache_reset()
@@ -369,7 +510,7 @@ cached_many <- function(
 get_json_many <- function(
   base_url,
   path = NULL,
-  queries = list(),
+  queries = NULL,
   source = "API",
   timeout = 15,
   max_tries = 3,
@@ -378,18 +519,28 @@ get_json_many <- function(
   max_active = 6,
   progress = FALSE,
   secret_query = NULL,
-  ttl = NULL
+  ttl = NULL,
+  stale = FALSE,
+  curl_options = NULL
 ) {
-  n <- length(queries)
-  paths <- recycle_arg(path, n, "path")
-  reqs <- lapply(seq_len(n), function(i) {
-    req <- build_get(base_url, paths[[i]], queries[[i]])
-    req_defaults(req, timeout, max_tries, headers, throttle)
-  })
+  reqs <- build_get_many(
+    base_url,
+    path,
+    queries,
+    timeout,
+    max_tries,
+    headers,
+    throttle,
+    curl_options
+  )
   keys <- vapply(
     reqs,
     function(req) {
-      cache_key(source, paste0("GET ", req$url), list(headers = headers))
+      cache_key(
+        source,
+        paste0("GET ", req$url),
+        key_params(headers, curl_options)
+      )
     },
     character(1)
   )
@@ -402,7 +553,8 @@ get_json_many <- function(
     read_json_body,
     secret_query,
     max_tries = max_tries,
-    ttl
+    ttl,
+    stale = stale
   )
 }
 
@@ -421,8 +573,8 @@ get_json_many <- function(
 #'
 #' @inheritParams get_json_many
 #'
-#' @return A list of envelopes, the same length and order as `queries`, each
-#'   with a single string in `data` on success.
+#' @return A list of envelopes, one per request, in the order of `path` and
+#'   `queries`, each with a single string in `data` on success.
 #'
 #' @examples
 #' cache_reset()
@@ -438,7 +590,6 @@ get_json_many <- function(
 #'   length(get_text_many(
 #'     "https://search.clinicalgenome.org",
 #'     path = c("kb/gene-validity/download", "kb/dosage/download"),
-#'     queries = list(list(), list()),
 #'     source = "ClinGen"
 #'   ))
 #' )
@@ -447,7 +598,7 @@ get_json_many <- function(
 get_text_many <- function(
   base_url,
   path = NULL,
-  queries = list(),
+  queries = NULL,
   source = "API",
   timeout = 30,
   max_tries = 3,
@@ -456,21 +607,27 @@ get_text_many <- function(
   max_active = 6,
   progress = FALSE,
   secret_query = NULL,
-  ttl = NULL
+  ttl = NULL,
+  stale = FALSE,
+  curl_options = NULL
 ) {
-  n <- length(queries)
-  paths <- recycle_arg(path, n, "path")
-  reqs <- lapply(seq_len(n), function(i) {
-    req <- build_get(base_url, paths[[i]], queries[[i]])
-    req_defaults(req, timeout, max_tries, headers, throttle)
-  })
+  reqs <- build_get_many(
+    base_url,
+    path,
+    queries,
+    timeout,
+    max_tries,
+    headers,
+    throttle,
+    curl_options
+  )
   keys <- vapply(
     reqs,
     function(req) {
       cache_key(
         source,
         paste0("GET_TEXT ", req$url),
-        list(headers = headers)
+        key_params(headers, curl_options)
       )
     },
     character(1)
@@ -484,7 +641,91 @@ get_text_many <- function(
     read_text_body,
     secret_query,
     max_tries = max_tries,
-    ttl
+    ttl,
+    stale = stale
+  )
+}
+
+#' POST many forms as one batch
+#'
+#' The batched counterpart to [post_form()]. Keyed on the URL and the form
+#' together, so a batch reuses entries a single call stored and the other way
+#' around.
+#'
+#' Send requests for one host, and pass a `throttle`. [perform_many()] explains
+#' both.
+#'
+#' @param url The endpoint URL.
+#' @param bodies A list of named lists of form fields, one per request.
+#' @inheritParams get_json_many
+#'
+#' @return A list of envelopes, the same length and order as `bodies`.
+#'
+#' @examples
+#' cache_reset()
+#' breaker_reset()
+#'
+#' httr2::with_mocked_responses(
+#'   function(req) {
+#'     httr2::response(
+#'       status_code = 200,
+#'       headers = list(`content-type` = "application/json"),
+#'       body = charToRaw('{"result":{}}')
+#'     )
+#'   },
+#'   length(post_form_many(
+#'     "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi",
+#'     bodies = list(
+#'       list(db = "gene", id = c("672", "7157"), retmode = "json"),
+#'       list(db = "gene", id = c("1956", "3845"), retmode = "json")
+#'     ),
+#'     source = "NCBI"
+#'   ))
+#' )
+#'
+#' @export
+post_form_many <- function(
+  url,
+  bodies = list(),
+  source = "API",
+  timeout = 20,
+  max_tries = 3,
+  headers = NULL,
+  throttle = NULL,
+  max_active = 6,
+  progress = FALSE,
+  secret_query = NULL,
+  ttl = NULL,
+  stale = FALSE,
+  curl_options = NULL
+) {
+  bodies <- lapply(bodies, drop_blank_params)
+  reqs <- lapply(bodies, function(body) {
+    req_defaults(
+      build_form(url, body),
+      timeout,
+      max_tries,
+      headers,
+      throttle,
+      curl_options = curl_options
+    )
+  })
+  keys <- vapply(
+    bodies,
+    function(body) form_cache_key(source, url, body, headers, curl_options),
+    character(1)
+  )
+  cached_many(
+    keys,
+    reqs,
+    source,
+    max_active,
+    progress,
+    read_json_body,
+    secret_query,
+    max_tries = max_tries,
+    ttl,
+    stale = stale
   )
 }
 
@@ -535,11 +776,20 @@ post_json_many <- function(
   max_active = 6,
   progress = FALSE,
   secret_query = NULL,
-  ttl = NULL
+  ttl = NULL,
+  stale = FALSE,
+  curl_options = NULL
 ) {
   reqs <- lapply(bodies, function(body) {
     req <- httr2::req_body_json(httr2::request(url), body)
-    req_defaults(req, timeout, max_tries, headers, throttle)
+    req_defaults(
+      req,
+      timeout,
+      max_tries,
+      headers,
+      throttle,
+      curl_options = curl_options
+    )
   })
   keys <- vapply(
     bodies,
@@ -547,7 +797,7 @@ post_json_many <- function(
       cache_key(
         source,
         paste0("POST ", url),
-        list(body = body, headers = headers)
+        key_params(headers, curl_options, body = body)
       )
     },
     character(1)
@@ -561,6 +811,7 @@ post_json_many <- function(
     read_json_body,
     secret_query,
     max_tries = max_tries,
-    ttl
+    ttl,
+    stale = stale
   )
 }

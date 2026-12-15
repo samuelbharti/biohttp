@@ -75,6 +75,197 @@ test_that("a persistent 503 is capped at max_tries, not retried forever", {
   ratelimit_reset()
 })
 
+test_that("a dropped connection is retried in a batch, as in one call", {
+  breaker_reset()
+  ratelimit_reset()
+  calls <- 0L
+  # A mocked response cannot fail at the transport level, so the batch
+  # dispatcher itself is replaced: the first pass gets no response at all.
+  testthat::local_mocked_bindings(
+    req_perform_parallel = function(reqs, ...) {
+      calls <<- calls + 1L
+      lapply(reqs, function(req) {
+        if (calls == 1L) {
+          simpleError("Connection reset by peer")
+        } else {
+          ok_response()
+        }
+      })
+    },
+    .package = "httr2"
+  )
+  reqs <- list(req_defaults(httr2::request("https://mock.test/x")))
+
+  res <- perform_many_with(
+    reqs,
+    "S",
+    max_active = 6,
+    progress = FALSE,
+    read_body = read_json_body,
+    max_tries = 3,
+    base_pause = 0,
+    sleep = function(s) NULL
+  )
+
+  expect_identical(calls, 2L)
+  expect_identical(res[[1]]$status, "ok")
+  ratelimit_reset()
+})
+
+test_that("a breaker opened by one pass keeps that pass's results (#63)", {
+  breaker_reset()
+  ratelimit_reset()
+  calls <- 0L
+  testthat::local_mocked_bindings(
+    req_perform_parallel = function(reqs, ...) {
+      calls <<- calls + 1L
+      lapply(reqs, function(req) simpleError("Timeout was reached"))
+    },
+    .package = "httr2"
+  )
+  # One timeout per request, enough of them to open the breaker in one pass.
+  urls <- paste0("https://mock.test/", seq_len(breaker_threshold()))
+  reqs <- lapply(urls, function(url) req_defaults(httr2::request(url)))
+
+  res <- perform_many_with(
+    reqs,
+    "S",
+    max_active = 6,
+    progress = FALSE,
+    read_body = read_json_body,
+    max_tries = 3,
+    base_pause = 0,
+    sleep = function(s) NULL
+  )
+
+  expect_identical(calls, 1L)
+  expect_true(breaker_open("mock.test"))
+  expect_identical(
+    unique(vapply(res, function(r) r$status, character(1))),
+    "timeout"
+  )
+  breaker_reset()
+  ratelimit_reset()
+})
+
+test_that("a 429 on the last pass still records a pause (#57)", {
+  breaker_reset()
+  ratelimit_reset()
+  httr2::local_mocked_responses(function(req) {
+    httr2::response(status_code = 429, headers = list(`Retry-After` = "60"))
+  })
+  reqs <- list(req_defaults(httr2::request("https://rl.test/a")))
+
+  res <- perform_many(reqs, "S", max_tries = 1)
+
+  expect_identical(res[[1]]$status, "rate_limited")
+  waited <- NULL
+  ratelimit_wait("rl.test", sleep = function(s) waited <<- s)
+  expect_equal(waited, 60, tolerance = 0.5)
+  ratelimit_reset()
+})
+
+test_that("a 503 with no Retry-After on the last pass records the default", {
+  breaker_reset()
+  ratelimit_reset()
+  withr::local_envvar(BIOHTTP_RATELIMIT_DEFAULT_PAUSE = "7")
+  httr2::local_mocked_responses(function(req) {
+    httr2::response(status_code = 503)
+  })
+  reqs <- list(req_defaults(httr2::request("https://rl.test/a")))
+
+  perform_many(reqs, "S", max_tries = 1)
+
+  waited <- NULL
+  ratelimit_wait("rl.test", sleep = function(s) waited <<- s)
+  expect_equal(waited, 7, tolerance = 0.5)
+  ratelimit_reset()
+})
+
+test_that("a 500 on the last pass records no pause", {
+  breaker_reset()
+  ratelimit_reset()
+  httr2::local_mocked_responses(function(req) {
+    httr2::response(status_code = 500)
+  })
+  reqs <- list(req_defaults(httr2::request("https://rl.test/a")))
+
+  perform_many(reqs, "S", max_tries = 1)
+
+  expect_identical(ratelimit_wait("rl.test", sleep = function(s) NULL), 0)
+})
+
+test_that("a Retry-After past the ceiling ends the batch at once (#58)", {
+  breaker_reset()
+  ratelimit_reset()
+  calls <- 0L
+  httr2::local_mocked_responses(function(req) {
+    calls <<- calls + 1L
+    httr2::response(status_code = 429, headers = list(`Retry-After` = "3600"))
+  })
+  reqs <- list(req_defaults(httr2::request("https://rl.test/a")))
+
+  res <- perform_many_with(
+    reqs,
+    "S",
+    max_active = 6,
+    progress = FALSE,
+    read_body = read_json_body,
+    max_tries = 3,
+    sleep = function(s) stop("a wait past the ceiling is never slept")
+  )
+
+  expect_identical(calls, 1L)
+  expect_identical(res[[1]]$status, "rate_limited")
+  expect_equal(res[[1]]$retry_after, 3600)
+  ratelimit_reset()
+})
+
+test_that("a batch to a host paused past the ceiling sends nothing (#58)", {
+  breaker_reset()
+  ratelimit_reset()
+  ratelimit_record("rl.test", retry_after = 600)
+  httr2::local_mocked_responses(function(req) stop("nothing may be sent"))
+  reqs <- lapply(
+    c("https://rl.test/a", "https://rl.test/b"),
+    function(url) req_defaults(httr2::request(url))
+  )
+
+  res <- perform_many(reqs, "S")
+
+  expect_identical(
+    vapply(res, function(r) r$status, character(1)),
+    c("rate_limited", "rate_limited")
+  )
+  expect_true(is.na(res[[1]]$http))
+  expect_equal(res[[1]]$retry_after, 600, tolerance = 1)
+  expect_match(res[[1]]$detail, "BIOHTTP_RATELIMIT_MAX_PAUSE", fixed = TRUE)
+  ratelimit_reset()
+})
+
+test_that("the ceiling follows BIOHTTP_RATELIMIT_MAX_PAUSE", {
+  breaker_reset()
+  ratelimit_reset()
+  withr::local_envvar(BIOHTTP_RATELIMIT_MAX_PAUSE = "1000")
+  ratelimit_record("rl.test", retry_after = 600)
+  httr2::local_mocked_responses(function(req) ok_response())
+  reqs <- list(req_defaults(httr2::request("https://rl.test/a")))
+  slept <- NULL
+
+  res <- perform_many_with(
+    reqs,
+    "S",
+    max_active = 6,
+    progress = FALSE,
+    read_body = read_json_body,
+    sleep = function(s) slept <<- s
+  )
+
+  expect_identical(res[[1]]$status, "ok")
+  expect_equal(slept, 600, tolerance = 1)
+  ratelimit_reset()
+})
+
 test_that("a 404 is a settled answer and is never retried", {
   breaker_reset()
   calls <- 0L
@@ -309,5 +500,42 @@ test_that("perform_many honors max_tries end to end, with a real tiny wait", {
 
   expect_identical(res[[1]]$status, "ok")
   expect_identical(calls, 2L)
+  ratelimit_reset()
+})
+
+test_that("a batch does not retry a reply curl refused", {
+  breaker_reset()
+  ratelimit_reset()
+  calls <- 0L
+  testthat::local_mocked_bindings(
+    req_perform_parallel = function(reqs, ...) {
+      calls <<- calls + 1L
+      lapply(reqs, function(req) {
+        rlang::error_cnd(
+          "httr2_failure",
+          message = "Failed to perform HTTP request.",
+          parent = rlang::error_cnd(
+            "curl_error_http2_stream",
+            message = "Stream error in the HTTP/2 framing layer"
+          )
+        )
+      })
+    },
+    .package = "httr2"
+  )
+  reqs <- list(req_defaults(httr2::request("https://mock.test/x")))
+
+  res <- perform_many_with(
+    reqs,
+    "S",
+    max_active = 6,
+    progress = FALSE,
+    read_body = read_json_body,
+    max_tries = 3,
+    sleep = function(s) stop("a reply curl refused is not retried")
+  )
+
+  expect_identical(calls, 1L)
+  expect_identical(res[[1]]$status, "error")
   ratelimit_reset()
 })

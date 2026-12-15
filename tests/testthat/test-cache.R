@@ -351,7 +351,7 @@ test_that("an unusable disk directory degrades to memory rather than failing", {
   )
   cache_reset()
 
-  expect_no_error(store <- suppressWarnings(cache()))
+  expect_message(store <- suppressWarnings(cache()), "memory only")
   expect_identical(class(store)[1], "cache_mem")
   cache_reset()
 })
@@ -372,10 +372,10 @@ test_that("a degraded cache still serves and stores in memory", {
     calls <<- calls + 1L
     status_ok(data = list(n = calls), source = "s")
   }
-  suppressWarnings({
+  suppressMessages(suppressWarnings({
     cached(key, fetch)
     cached(key, fetch)
-  })
+  }))
 
   expect_identical(calls, 1L)
   cache_reset()
@@ -440,5 +440,162 @@ test_that("changed settings still rebuild the store", {
 
   expect_identical(class(cache())[1], "cache_layered")
   expect_false(identical(memory_only, cache()))
+  cache_reset()
+})
+
+test_that("a key never matches one stored under the 0.1.2 schema", {
+  # 0.1.2 used schema "1" and reads whatever the store holds. An entry stored
+  # by this version under a key 0.1.2 also computes would reach it as a
+  # wrapper of value and expires_at instead of an envelope (#51).
+  withr::local_envvar(BIOHTTP_CACHE_SALT = "")
+  old_key <- rlang::hash(list(
+    schema = "1",
+    salt = "",
+    source = "S",
+    key = "GET https://example.org/x",
+    params = NULL
+  ))
+  expect_false(identical(cache_key("S", "GET https://example.org/x"), old_key))
+})
+
+test_that("the disk probe leaves an entry under the old fixed key alone", {
+  # The probe used one fixed key for every process, so processes sharing a
+  # directory removed each other's probe and fell back to memory (#48).
+  dir <- withr::local_tempdir()
+  withr::local_envvar(BIOHTTP_CACHE_DISK = "true", BIOHTTP_CACHE_DIR = dir)
+  shared <- cachem::cache_disk(dir = dir)
+  shared$set("biohttpprobe", "another process")
+
+  expect_false(is.null(disk_tier()))
+  expect_identical(shared$get("biohttpprobe"), "another process")
+  expect_setequal(shared$keys(), "biohttpprobe")
+})
+
+# --- Stale results -----------------------------------------------------------
+
+test_that("an expired success answers for a failed refresh with stale = TRUE", {
+  cache_reset()
+  now <- 1000
+  testthat::local_mocked_bindings(cache_now = function() now)
+  key <- cache_key("s", "panel")
+  cached(key, function() status_ok(data = "v1", source = "s"), ttl = 5)
+
+  now <- now + 65
+  res <- cached(
+    key,
+    function() status_timeout(source = "s", detail = "S timed out"),
+    ttl = 5,
+    stale = TRUE
+  )
+  expect_identical(res$status, "stale")
+  expect_false(res$ok)
+  expect_identical(res$data, "v1")
+  expect_identical(body_or_null(res), "v1")
+  expect_match(res$detail, "60 seconds past its lifetime", fixed = TRUE)
+  expect_match(res$detail, "S timed out", fixed = TRUE)
+  # Kept for the next failure, and replaced by the next success.
+  expect_true(cache()$exists(key))
+  res <- cached(key, function() status_ok(data = "v2"), ttl = 5, stale = TRUE)
+  expect_identical(res$status, "ok")
+  expect_identical(cache_get(key)$data, "v2")
+  cache_reset()
+})
+
+test_that("without stale an expired entry is dropped and the failure returned", {
+  cache_reset()
+  now <- 1000
+  testthat::local_mocked_bindings(cache_now = function() now)
+  key <- cache_key("s", "panel")
+  cached(key, function() status_ok(data = "v1", source = "s"), ttl = 5)
+
+  now <- now + 10
+  res <- cached(key, function() status_error(source = "s"), ttl = 5)
+  expect_identical(res$status, "error")
+  expect_false(cache()$exists(key))
+  cache_reset()
+})
+
+test_that("an answer from the source is returned, not covered with the old copy", {
+  cache_reset()
+  now <- 1000
+  testthat::local_mocked_bindings(cache_now = function() now)
+  key <- cache_key("s", "panel")
+  cached(key, function() status_ok(data = "v1", source = "s"), ttl = 5)
+
+  now <- now + 10
+  res <- cached(key, function() status_no_data(source = "s"), stale = TRUE)
+  expect_identical(res$status, "no_data")
+  # A 401 for a revoked token is an answer too.
+  res <- cached(key, function() status_error("s", http = 401L), stale = TRUE)
+  expect_identical(res$status, "error")
+  # A 503 is an outage.
+  res <- cached(key, function() status_error("s", http = 503L), stale = TRUE)
+  expect_identical(res$status, "stale")
+  cache_reset()
+})
+
+test_that("a stale result keeps the wait a rate-limited refresh asked for", {
+  cache_reset()
+  now <- 1000
+  testthat::local_mocked_bindings(cache_now = function() now)
+  key <- cache_key("s", "panel")
+  cached(key, function() status_ok(data = "v1", source = "s"), ttl = 5)
+
+  now <- now + 10
+  res <- cached(
+    key,
+    function() status_rate_limited(source = "s", retry_after = 30),
+    stale = TRUE
+  )
+  expect_identical(res$status, "stale")
+  expect_equal(res$retry_after, 30)
+  cache_reset()
+})
+
+test_that("get_json and get_json_many serve stale data when asked to", {
+  breaker_reset()
+  ratelimit_reset()
+  cache_reset()
+  now <- 1000
+  testthat::local_mocked_bindings(cache_now = function() now)
+  up <- TRUE
+  httr2::local_mocked_responses(function(req) {
+    if (!up) {
+      return(httr2::response(status_code = 500))
+    }
+    httr2::response(
+      status_code = 200,
+      headers = list(`content-type` = "application/json"),
+      body = charToRaw(paste0('{"path":"', basename(req$url), '"}'))
+    )
+  })
+
+  get_json("https://mock.test", path = "a", source = "S", ttl = 5)
+  get_json_many("https://mock.test", path = c("b", "c"), source = "S", ttl = 5)
+
+  up <- FALSE
+  now <- now + 10
+  one <- get_json(
+    "https://mock.test",
+    path = "a",
+    source = "S",
+    max_tries = 1,
+    stale = TRUE
+  )
+  expect_identical(one$status, "stale")
+  expect_identical(one$data$path, "a")
+
+  many <- get_json_many(
+    "https://mock.test",
+    path = c("b", "c", "d"),
+    source = "S",
+    max_tries = 1,
+    stale = TRUE
+  )
+  expect_identical(
+    vapply(many, function(r) r$status, character(1)),
+    c("stale", "stale", "error")
+  )
+  expect_identical(many[[2]]$data$path, "c")
   cache_reset()
 })

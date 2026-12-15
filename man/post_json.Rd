@@ -13,7 +13,9 @@ post_json(
   headers = NULL,
   throttle = NULL,
   secret_query = NULL,
-  ttl = NULL
+  ttl = NULL,
+  stale = FALSE,
+  curl_options = NULL
 )
 }
 \arguments{
@@ -38,6 +40,12 @@ response. See \code{\link[=redact_secrets]{redact_secrets()}}.}
 
 \item{ttl}{Seconds a cached success stays fresh. \code{NULL}, the default, means
 the configured lifetime from \code{BIOHTTP_CACHE_TTL}. See \code{\link[=cached]{cached()}}.}
+
+\item{stale}{Whether an expired success is returned, with status \code{stale},
+when its refresh meets an outage. See \code{\link[=cached]{cached()}}.}
+
+\item{curl_options}{An optional named list of curl options, passed to
+\code{\link[httr2:req_options]{httr2::req_options()}}. See \code{\link[=req_defaults]{req_defaults()}}.}
 }
 \value{
 An envelope. See \code{\link[=envelope]{envelope()}}.
