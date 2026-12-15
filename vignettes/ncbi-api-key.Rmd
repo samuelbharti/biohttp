@@ -100,22 +100,43 @@ rows easy to filter.
 
 ## Many IDs
 
-NCBI asks for a POST once a request carries more than about 200 IDs. For a
-long vector of IDs in `ids`, send chunks of 200 as GETs. Each URL stays
-short, and `get_json_many()` sends the chunks as one batch under the same
-throttle:
+NCBI asks for a POST once a request carries more than about 200 IDs.
+`post_form()` sends the fields as a form body, so the IDs stay out of the URL:
 
 ```{r, eval = FALSE}
 key <- Sys.getenv("ENTREZ_KEY")
+res <- post_form(
+  "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi",
+  body = list(
+    db = "gene",
+    id = ids,
+    retmode = "json",
+    tool = "my-pipeline",
+    email = "you@example.org"
+  ),
+  source = "NCBI",
+  throttle = list(capacity = if (nzchar(key)) 10 else 3, fill_time_s = 1),
+  secret_query = list(api_key = key)
+)
+```
+
+A vector in `id` goes out as one comma-separated field. The answer has the
+same shape as the GET above: with the same four IDs in `ids`, the code in
+[Read the result](#read-the-result) prints the same table.
+
+`post_form_many()` sends several forms as one batch under the same throttle.
+Split a long list into chunks with it, and a chunk that fails is the only one
+sent again:
+
+```{r, eval = FALSE}
 chunks <- split(ids, ceiling(seq_along(ids) / 200))
 
-res <- get_json_many(
-  "https://eutils.ncbi.nlm.nih.gov/entrez/eutils",
-  path = "esummary.fcgi",
-  queries = lapply(chunks, function(chunk) {
+res <- post_form_many(
+  "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi",
+  bodies = lapply(chunks, function(chunk) {
     list(
       db = "gene",
-      id = paste(chunk, collapse = ","),
+      id = chunk,
       retmode = "json",
       tool = "my-pipeline",
       email = "you@example.org"

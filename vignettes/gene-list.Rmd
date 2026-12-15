@@ -104,29 +104,31 @@ than the list, it can go straight back next to the input.
 
 ## Repeats and reruns
 
-`transport_stats()` counts the requests that left the process:
+`transport_stats()` counts the requests that left the process, and the
+answers that came from the cache:
 
 ```{r, eval = FALSE}
 transport_stats_reset()
 res <- lookup_symbols(symbols)
 transport_stats()
-#>          host dispatched retried rate_limited
-#> 1 mygene.info          5       0            0
+#>          host dispatched retried rate_limited cache_hits
+#> 1 mygene.info          5       0            0          0
 ```
 
 Six inputs went out as five requests. The two `TP53` entries ask the same
 question: the batch sends it once and gives the answer to both positions.
 
-Run the same lookup again in the same session and the count does not move:
+Run the same lookup again in the same session and nothing more goes out:
 
 ```{r, eval = FALSE}
 res <- lookup_symbols(symbols)
 transport_stats()
-#>          host dispatched retried rate_limited
-#> 1 mygene.info          5       0            0
+#>          host dispatched retried rate_limited cache_hits
+#> 1 mygene.info          5       0            0          6
 ```
 
-Every answer came from the cache. The cache lives in memory and keeps an
+`dispatched` stays at 5, and `cache_hits` shows the cache answered all six
+inputs. The cache lives in memory and keeps an
 entry for 30 minutes by default. A list you will run again tomorrow needs the
 cache on disk, which [Run a long job that survives a restart](long-jobs.html)
 sets up.

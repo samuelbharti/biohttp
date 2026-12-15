@@ -67,10 +67,7 @@ ensembl_lookup <- function(symbols) {
   get_json_many(
     "https://rest.ensembl.org",
     path = paste0("lookup/symbol/homo_sapiens/", symbols),
-    queries = rep(
-      list(list(`content-type` = "application/json")),
-      length(symbols)
-    ),
+    queries = list(list(`content-type` = "application/json")),
     source = "Ensembl",
     throttle = list(capacity = 10, fill_time_s = 1)
   )
@@ -78,8 +75,8 @@ ensembl_lookup <- function(symbols) {
 ```
 
 Ensembl allows 15 requests a second on average, and the throttle keeps this
-job at 10. The query is the same for every symbol. It still needs one copy
-per symbol, because `get_json_many()` sizes the batch from `queries`.
+job at 10. The query is the same for every symbol, so one copy is enough:
+`get_json_many()` sends a length-1 `queries` with every path.
 
 Each answer becomes a row:
 
@@ -144,16 +141,17 @@ symbols:
 
 ```{r, eval = FALSE}
 transport_stats()
-#>               host dispatched retried rate_limited
-#> 1 rest.ensembl.org         20       0            0
+#>               host dispatched retried rate_limited cache_hits
+#> 1 rest.ensembl.org         20       0            0          0
 ```
 
-The second run, in a fresh R session with all 30 symbols, sent 10:
+The second run, in a fresh R session with all 30 symbols, sent 10 and read
+20 from disk:
 
 ```{r, eval = FALSE}
 transport_stats()
-#>               host dispatched retried rate_limited
-#> 1 rest.ensembl.org         10       0            0
+#>               host dispatched retried rate_limited cache_hits
+#> 1 rest.ensembl.org         10       0            0         20
 ```
 
 Nothing in the script tracks what was done. The cache is the record.
