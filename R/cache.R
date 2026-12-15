@@ -249,24 +249,60 @@ cache_set <- function(key, value, ttl = NULL) {
   cache()$set(key, entry)
 }
 
+# Look an entry up: NULL when there is none, otherwise the value, whether it
+# is still fresh, and when it expired or will.
+#
 # cache_layered's get() takes only `key` and returns cachem's key_missing
-# sentinel when absent, so normalize that to NULL. An entry past its expiry is
-# a miss too, and is dropped so it stops taking up room. A value that was put
-# in by hand rather than through cache_set() has no expiry and passes through
-# as it is.
-cache_get <- function(key) {
+# sentinel when absent, so that becomes NULL. An entry past its expiry is a
+# miss too, and is dropped so it stops taking up room, unless the caller asked
+# to keep it as a fallback for a failed refresh (see cached()). A value that
+# was put in by hand instead of through cache_set() has no expiry and is
+# always fresh.
+cache_lookup <- function(key, keep_expired = FALSE) {
   val <- cache()$get(key)
   if (cachem::is.key_missing(val)) {
     return(NULL)
   }
   if (!inherits(val, "biohttp_cache_entry")) {
-    return(val)
+    return(list(value = val, fresh = TRUE, expires_at = Inf))
   }
-  if (val$expires_at <= cache_now()) {
+  fresh <- val$expires_at > cache_now()
+  if (!fresh && !isTRUE(keep_expired)) {
     cache()$remove(key)
     return(NULL)
   }
-  val$value
+  list(value = val$value, fresh = fresh, expires_at = val$expires_at)
+}
+
+# The value of a fresh entry, or NULL.
+cache_get <- function(key) {
+  hit <- cache_lookup(key)
+  if (is.null(hit)) NULL else hit$value
+}
+
+# A failed refresh of an expired success, answered with that success as a
+# stale envelope. Only a failure falls back. A no_data is the source saying it
+# has nothing for this query now, so the old copy is out of date, not a stand-in
+# for an answer that did not arrive.
+STALE_FALLBACK <- c("error", "timeout", "rate_limited", "skipped")
+
+serve_stale <- function(hit, res) {
+  if (is.null(hit) || hit$fresh || !isTRUE(res$status %in% STALE_FALLBACK)) {
+    return(res)
+  }
+  old <- hit$value
+  envelope(
+    "stale",
+    data = old$data,
+    source = old$source %||% res$source,
+    detail = sprintf(
+      "Served a cached copy %.0f seconds past its lifetime, because the refresh failed: %s",
+      cache_now() - hit$expires_at,
+      res$detail %||% res$status
+    ),
+    # When the refresh was rate limited, the wait it asked for still applies.
+    retry_after = res$retry_after %||% NA_real_
+  )
 }
 
 #' Build a cache key
@@ -326,6 +362,21 @@ cache_key <- function(source, key, params = NULL) {
 #'   the configured lifetime from `BIOHTTP_CACHE_TTL`. Pass a longer one for a
 #'   bulk file that should outlive the ordinary lookups around it. The disk
 #'   tier's own `BIOHTTP_CACHE_DISK_TTL` still caps it.
+#' @param stale Whether an expired success answers for a refresh that failed.
+#'   See the section on stale results.
+#'
+#' @section Stale results:
+#' With `stale = TRUE`, an expired success is kept when it is read, and
+#' `fetch()` runs as usual. When the refresh fails with `error`, `timeout`,
+#' `rate_limited`, or `skipped`, the old data comes back with status `stale`,
+#' and `detail` says how old it is and why the refresh failed. A refresh that
+#' succeeds replaces the old copy. A `no_data` refresh is returned as it is,
+#' because the source has answered that it has nothing now.
+#'
+#' A stale result is never stored, so the next call tries the source again.
+#' An expired entry stays in the store until a refresh replaces it, a call
+#' without `stale` reads it, or the size and count ceilings evict it. The disk
+#' tier drops it after `BIOHTTP_CACHE_DISK_TTL`.
 #'
 #' @return The envelope, from the cache or from `fetch()`.
 #'
@@ -342,16 +393,23 @@ cache_key <- function(source, key, params = NULL) {
 #' big <- cache_key("demo", "GET_TEXT /table.tsv")
 #' cached(big, function() status_ok(data = "a\tb\n"), ttl = 86400)
 #'
+#' # An expired success answers for a failed refresh.
+#' table <- cache_key("demo", "GET /panel")
+#' cached(table, function() status_ok(data = "v1"), ttl = 0.1)
+#' Sys.sleep(0.2)
+#' cached(table, function() status_timeout(source = "demo"), stale = TRUE)$status
+#'
 #' @export
-cached <- function(key, fetch, ttl = NULL) {
+cached <- function(key, fetch, ttl = NULL, stale = FALSE) {
   ttl <- check_ttl(ttl)
-  hit <- cache_get(key)
-  if (!is.null(hit)) {
-    return(hit)
+  hit <- cache_lookup(key, keep_expired = stale)
+  if (!is.null(hit) && hit$fresh) {
+    return(hit$value)
   }
   res <- fetch()
   if (isTRUE(res$ok)) {
     cache_set(key, res, ttl)
+    return(res)
   }
-  res
+  serve_stale(hit, res)
 }

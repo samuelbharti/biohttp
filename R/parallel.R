@@ -359,11 +359,15 @@ cached_many <- function(
   read_body,
   secret_query = NULL,
   max_tries = 3,
-  ttl = NULL
+  ttl = NULL,
+  stale = FALSE
 ) {
   ttl <- check_ttl(ttl)
-  hits <- lapply(keys, cache_get)
-  miss <- which(vapply(hits, is.null, logical(1)))
+  found <- lapply(keys, cache_lookup, keep_expired = stale)
+  fresh <- vapply(found, function(h) !is.null(h) && h$fresh, logical(1))
+  hits <- vector("list", length(keys))
+  hits[fresh] <- lapply(found[fresh], function(h) h$value)
+  miss <- which(!fresh)
   if (length(miss) == 0) {
     return(hits)
   }
@@ -389,7 +393,7 @@ cached_many <- function(
   # was never sent.
   slot <- match(miss_keys, miss_keys[distinct])
   for (k in seq_along(miss)) {
-    hits[[miss[k]]] <- fetched[[slot[k]]]
+    hits[[miss[k]]] <- serve_stale(found[[miss[k]]], fetched[[slot[k]]])
   }
   for (j in seq_along(send)) {
     # Same rule as cached(): only a success is ever stored.
@@ -427,6 +431,8 @@ cached_many <- function(
 #' @param ttl Seconds a cached success stays fresh, applied to every entry in
 #'   the batch. `NULL`, the default, means the configured lifetime from
 #'   `BIOHTTP_CACHE_TTL`. See [cached()].
+#' @param stale Whether an expired success is returned, with status `stale`,
+#'   for each entry whose refresh fails. See [cached()].
 #'
 #' @return A list of envelopes, one per request, in the order of `path` and
 #'   `queries`.
@@ -465,6 +471,7 @@ get_json_many <- function(
   progress = FALSE,
   secret_query = NULL,
   ttl = NULL,
+  stale = FALSE,
   curl_options = NULL
 ) {
   reqs <- build_get_many(
@@ -493,7 +500,8 @@ get_json_many <- function(
     read_json_body,
     secret_query,
     max_tries = max_tries,
-    ttl
+    ttl,
+    stale = stale
   )
 }
 
@@ -547,6 +555,7 @@ get_text_many <- function(
   progress = FALSE,
   secret_query = NULL,
   ttl = NULL,
+  stale = FALSE,
   curl_options = NULL
 ) {
   reqs <- build_get_many(
@@ -579,7 +588,8 @@ get_text_many <- function(
     read_text_body,
     secret_query,
     max_tries = max_tries,
-    ttl
+    ttl,
+    stale = stale
   )
 }
 
@@ -631,6 +641,7 @@ post_json_many <- function(
   progress = FALSE,
   secret_query = NULL,
   ttl = NULL,
+  stale = FALSE,
   curl_options = NULL
 ) {
   reqs <- lapply(bodies, function(body) {
@@ -664,6 +675,7 @@ post_json_many <- function(
     read_json_body,
     secret_query,
     max_tries = max_tries,
-    ttl
+    ttl,
+    stale = stale
   )
 }

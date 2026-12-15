@@ -4,7 +4,7 @@
 \alias{cached}
 \title{Serve from cache, or fetch and cache a success}
 \usage{
-cached(key, fetch, ttl = NULL)
+cached(key, fetch, ttl = NULL, stale = FALSE)
 }
 \arguments{
 \item{key}{A key from \code{\link[=cache_key]{cache_key()}}.}
@@ -15,6 +15,9 @@ cached(key, fetch, ttl = NULL)
 the configured lifetime from \code{BIOHTTP_CACHE_TTL}. Pass a longer one for a
 bulk file that should outlive the ordinary lookups around it. The disk
 tier's own \code{BIOHTTP_CACHE_DISK_TTL} still caps it.}
+
+\item{stale}{Whether an expired success answers for a refresh that failed.
+See the section on stale results.}
 }
 \value{
 The envelope, from the cache or from \code{fetch()}.
@@ -30,6 +33,21 @@ the R process, and every later lookup then serves the stored failure instead
 of retrying. Storing only successes means a transient outage resolves itself
 the moment the source comes back.
 }
+\section{Stale results}{
+
+With \code{stale = TRUE}, an expired success is kept when it is read, and
+\code{fetch()} runs as usual. When the refresh fails with \code{error}, \code{timeout},
+\code{rate_limited}, or \code{skipped}, the old data comes back with status \code{stale},
+and \code{detail} says how old it is and why the refresh failed. A refresh that
+succeeds replaces the old copy. A \code{no_data} refresh is returned as it is,
+because the source has answered that it has nothing now.
+
+A stale result is never stored, so the next call tries the source again.
+An expired entry stays in the store until a refresh replaces it, a call
+without \code{stale} reads it, or the size and count ceilings evict it. The disk
+tier drops it after \code{BIOHTTP_CACHE_DISK_TTL}.
+}
+
 \examples{
 cache_reset()
 key <- cache_key("demo", "GET /x")
@@ -42,5 +60,11 @@ cached(bad, function() status_error(source = "demo"))
 # A bulk table that is worth keeping for a day.
 big <- cache_key("demo", "GET_TEXT /table.tsv")
 cached(big, function() status_ok(data = "a\tb\n"), ttl = 86400)
+
+# An expired success answers for a failed refresh.
+table <- cache_key("demo", "GET /panel")
+cached(table, function() status_ok(data = "v1"), ttl = 0.1)
+Sys.sleep(0.2)
+cached(table, function() status_timeout(source = "demo"), stale = TRUE)$status
 
 }

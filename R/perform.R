@@ -357,6 +357,8 @@ drop_blank_elements <- function(x) {
 #'   response. See [redact_secrets()].
 #' @param ttl Seconds a cached success stays fresh. `NULL`, the default, means
 #'   the configured lifetime from `BIOHTTP_CACHE_TTL`. See [cached()].
+#' @param stale Whether an expired success is returned, with status `stale`,
+#'   when its refresh fails. See [cached()].
 #' @param curl_options An optional named list of curl options, passed to
 #'   [httr2::req_options()]. See [req_defaults()].
 #'
@@ -394,6 +396,7 @@ get_json <- function(
   throttle = NULL,
   secret_query = NULL,
   ttl = NULL,
+  stale = FALSE,
   curl_options = NULL
 ) {
   req <- build_get(base_url, path, query)
@@ -408,7 +411,7 @@ get_json <- function(
   # req$url holds no secret, so neither does the key. That is the point: a
   # rate-limit credential must not partition the cache. See R/secrets.R.
   key <- cache_key(source, paste0("GET ", req$url), list(headers = headers))
-  cached(key, function() perform(req, source, secret_query), ttl)
+  cached(key, function() perform(req, source, secret_query), ttl, stale)
 }
 
 #' POST a JSON body
@@ -450,6 +453,7 @@ post_json <- function(
   throttle = NULL,
   secret_query = NULL,
   ttl = NULL,
+  stale = FALSE,
   curl_options = NULL
 ) {
   req <- httr2::req_body_json(httr2::request(url), body)
@@ -466,7 +470,7 @@ post_json <- function(
     paste0("POST ", url),
     list(body = body, headers = headers)
   )
-  cached(key, function() perform(req, source, secret_query), ttl)
+  cached(key, function() perform(req, source, secret_query), ttl, stale)
 }
 
 #' GET a text endpoint
@@ -512,6 +516,7 @@ get_text <- function(
   throttle = NULL,
   secret_query = NULL,
   ttl = NULL,
+  stale = FALSE,
   curl_options = NULL
 ) {
   req <- build_get(base_url, path, query)
@@ -528,5 +533,10 @@ get_text <- function(
     paste0("GET_TEXT ", req$url),
     list(headers = headers)
   )
-  cached(key, function() perform_text(req, source, secret_query), ttl)
+  cached(
+    key,
+    function() perform_text(req, source, secret_query),
+    ttl,
+    stale
+  )
 }
