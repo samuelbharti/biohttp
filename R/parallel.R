@@ -309,6 +309,32 @@ recycle_arg <- function(x, n, what) {
   as.list(x)
 }
 
+# One GET per request, for get_json_many() and get_text_many(). The batch is as
+# long as the longer of `path` and `queries`, and a length-1 one of either is
+# used for every request. A batch of files that differ only by path needs no
+# queries at all (#60).
+build_get_many <- function(
+  base_url,
+  path,
+  queries,
+  timeout,
+  max_tries,
+  headers,
+  throttle
+) {
+  n <- max(length(path), length(queries))
+  paths <- recycle_arg(path, n, "path")
+  queries <- if (length(queries) == 0L) {
+    rep(list(list()), n)
+  } else {
+    recycle_arg(queries, n, "queries")
+  }
+  lapply(seq_len(n), function(i) {
+    req <- build_get(base_url, paths[[i]], queries[[i]])
+    req_defaults(req, timeout, max_tries, headers, throttle)
+  })
+}
+
 # Split a keyed batch into cache hits and misses, perform only the misses, store
 # the successes, and merge everything back into the caller's order.
 #
@@ -377,9 +403,10 @@ cached_many <- function(
 #'
 #' @param base_url The service's base URL.
 #' @param path A path appended to `base_url`. Length 1 to use the same path for
-#'   every request, or one per entry in `queries`.
-#' @param queries A list of named lists, one per request. Blank values are
-#'   dropped from each.
+#'   every request, or one per request.
+#' @param queries A list of named lists, one per request. Length 1 to use the
+#'   same query for every request. Blank values are dropped from each. The
+#'   batch has one request per entry in the longer of `path` and `queries`.
 #' @inheritParams perform_many
 #' @param timeout Seconds before a request is abandoned.
 #' @param max_tries Total attempts, including the first. A retry pass
@@ -392,7 +419,8 @@ cached_many <- function(
 #'   the batch. `NULL`, the default, means the configured lifetime from
 #'   `BIOHTTP_CACHE_TTL`. See [cached()].
 #'
-#' @return A list of envelopes, the same length and order as `queries`.
+#' @return A list of envelopes, one per request, in the order of `path` and
+#'   `queries`.
 #'
 #' @examples
 #' cache_reset()
@@ -429,12 +457,15 @@ get_json_many <- function(
   secret_query = NULL,
   ttl = NULL
 ) {
-  n <- length(queries)
-  paths <- recycle_arg(path, n, "path")
-  reqs <- lapply(seq_len(n), function(i) {
-    req <- build_get(base_url, paths[[i]], queries[[i]])
-    req_defaults(req, timeout, max_tries, headers, throttle)
-  })
+  reqs <- build_get_many(
+    base_url,
+    path,
+    queries,
+    timeout,
+    max_tries,
+    headers,
+    throttle
+  )
   keys <- vapply(
     reqs,
     function(req) {
@@ -470,8 +501,8 @@ get_json_many <- function(
 #'
 #' @inheritParams get_json_many
 #'
-#' @return A list of envelopes, the same length and order as `queries`, each
-#'   with a single string in `data` on success.
+#' @return A list of envelopes, one per request, in the order of `path` and
+#'   `queries`, each with a single string in `data` on success.
 #'
 #' @examples
 #' cache_reset()
@@ -487,7 +518,6 @@ get_json_many <- function(
 #'   length(get_text_many(
 #'     "https://search.clinicalgenome.org",
 #'     path = c("kb/gene-validity/download", "kb/dosage/download"),
-#'     queries = list(list(), list()),
 #'     source = "ClinGen"
 #'   ))
 #' )
@@ -507,12 +537,15 @@ get_text_many <- function(
   secret_query = NULL,
   ttl = NULL
 ) {
-  n <- length(queries)
-  paths <- recycle_arg(path, n, "path")
-  reqs <- lapply(seq_len(n), function(i) {
-    req <- build_get(base_url, paths[[i]], queries[[i]])
-    req_defaults(req, timeout, max_tries, headers, throttle)
-  })
+  reqs <- build_get_many(
+    base_url,
+    path,
+    queries,
+    timeout,
+    max_tries,
+    headers,
+    throttle
+  )
   keys <- vapply(
     reqs,
     function(req) {

@@ -23,10 +23,11 @@ get_json_many(
 \item{base_url}{The service's base URL.}
 
 \item{path}{A path appended to \code{base_url}. Length 1 to use the same path for
-every request, or one per entry in \code{queries}.}
+every request, or one per request.}
 
-\item{queries}{A list of named lists, one per request. Blank values are
-dropped from each.}
+\item{queries}{A list of named lists, one per request. Length 1 to use the
+same query for every request. Blank values are dropped from each. The
+batch has one request per entry in the longer of \code{path} and \code{queries}.}
 
 \item{source}{A friendly label for the service, used in the user-facing
 message. For example \code{"MyGene"}.}
@@ -55,7 +56,8 @@ the batch. \code{NULL}, the default, means the configured lifetime from
 \code{BIOHTTP_CACHE_TTL}. See \code{\link[=cached]{cached()}}.}
 }
 \value{
-A list of envelopes, the same length and order as \code{queries}.
+A list of envelopes, one per request, in the order of \code{path} and
+\code{queries}.
 }
 \description{
 The batched counterpart to \code{\link[=get_json]{get_json()}}. Assembles one request per entry in

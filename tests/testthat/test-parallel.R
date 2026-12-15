@@ -360,6 +360,50 @@ test_that("get_text_many fetches several flat files over a real socket", {
   expect_identical(res[[2]]$data, "gene,copies\nTP53,2\n")
 })
 
+test_that("a batch that varies only the path needs no queries (#60)", {
+  breaker_reset()
+  cache_reset()
+  httr2::local_mocked_responses(function(req) {
+    httr2::response(
+      status_code = 200,
+      body = charToRaw(paste0(basename(req$url), "\n"))
+    )
+  })
+
+  res <- get_text_many(
+    "https://mock.test",
+    path = c("a.tsv", "b.tsv"),
+    source = "S"
+  )
+
+  expect_identical(
+    vapply(res, function(r) r$data, character(1)),
+    c("a.tsv\n", "b.tsv\n")
+  )
+  cache_reset()
+})
+
+test_that("a length-1 queries is used for every path (#60)", {
+  breaker_reset()
+  cache_reset()
+  httr2::local_mocked_responses(function(req) {
+    json_batch_response(paste0('{"url":"', req$url, '"}'))
+  })
+
+  res <- get_json_many(
+    "https://mock.test",
+    path = c("a", "b"),
+    queries = list(list(species = "human")),
+    source = "S"
+  )
+
+  expect_identical(
+    vapply(res, function(r) r$data$url, character(1)),
+    c("https://mock.test/a?species=human", "https://mock.test/b?species=human")
+  )
+  cache_reset()
+})
+
 test_that("get_text_many and get_text share cache entries both ways", {
   # Same rule as the JSON pair. A bulk file is the most expensive thing this
   # package fetches, so a batch that could not see what a single call warmed
@@ -459,6 +503,8 @@ test_that("path is recycled across queries, or matched one to one", {
 })
 
 test_that("a path vector of the wrong length is an error, not a recycle", {
+  # The batch takes its length from the longer of the two, so the shorter one
+  # is named in the error.
   expect_error(
     get_json_many(
       "https://mock.test",
@@ -466,6 +512,6 @@ test_that("a path vector of the wrong length is an error, not a recycle", {
       list(list(q = "A"), list(q = "B")),
       source = "S"
     ),
-    "must be length 1 or 2"
+    "`queries` .* length 1 or 3, not 2"
   )
 })
