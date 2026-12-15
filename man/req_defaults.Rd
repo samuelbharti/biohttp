@@ -36,6 +36,10 @@ Timeout, bounded retry on transient failures, an attributable user agent, and
 optionally a throttle and headers.
 }
 \details{
+A retry covers a 429, the standard 5xx codes (see \code{\link[=is_transient]{is_transient()}}), and a
+request that got no response at all, such as a timeout or a dropped
+connection. The batched path in \code{\link[=perform_many]{perform_many()}} retries the same set.
+
 \code{req_error()} is disarmed here on purpose. httr2 would otherwise raise on a
 non-2xx, and this package normalizes every outcome into an envelope instead,
 so \code{\link[=perform]{perform()}} needs the response object rather than a condition.

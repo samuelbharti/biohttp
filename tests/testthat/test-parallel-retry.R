@@ -75,6 +75,43 @@ test_that("a persistent 503 is capped at max_tries, not retried forever", {
   ratelimit_reset()
 })
 
+test_that("a dropped connection is retried in a batch, as in one call", {
+  breaker_reset()
+  ratelimit_reset()
+  calls <- 0L
+  # A mocked response cannot fail at the transport level, so the batch
+  # dispatcher itself is replaced: the first pass gets no response at all.
+  testthat::local_mocked_bindings(
+    req_perform_parallel = function(reqs, ...) {
+      calls <<- calls + 1L
+      lapply(reqs, function(req) {
+        if (calls == 1L) {
+          simpleError("Connection reset by peer")
+        } else {
+          ok_response()
+        }
+      })
+    },
+    .package = "httr2"
+  )
+  reqs <- list(req_defaults(httr2::request("https://mock.test/x")))
+
+  res <- perform_many_with(
+    reqs,
+    "S",
+    max_active = 6,
+    progress = FALSE,
+    read_body = read_json_body,
+    max_tries = 3,
+    base_pause = 0,
+    sleep = function(s) NULL
+  )
+
+  expect_identical(calls, 2L)
+  expect_identical(res[[1]]$status, "ok")
+  ratelimit_reset()
+})
+
 test_that("a 404 is a settled answer and is never retried", {
   breaker_reset()
   calls <- 0L

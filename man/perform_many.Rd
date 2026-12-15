@@ -77,8 +77,9 @@ the next call rather than the current one.
 
 httr2 documents \code{req_retry()} as not firing under \code{req_perform_parallel()},
 so this function drives its own: a pass after the first re-sends only the
-requests that came back \code{rate_limited}, \code{timeout}, or a 5xx. A settled
-answer (\code{ok}, \code{no_data}, any other 4xx) is never retried. Before a retry
+requests that came back \code{rate_limited}, \code{timeout}, a 5xx, or with no
+response at all. A settled answer (\code{ok}, \code{no_data}, any other 4xx) is never
+retried. Before a retry
 pass, the host's recorded pause is honored (see \code{\link[=ratelimit_wait]{ratelimit_wait()}}), set
 from that pass's \code{Retry-After} when a 429 or 503 sent one, or an
 exponential backoff otherwise. See \code{\link[=transport_stats]{transport_stats()}} to see what a call

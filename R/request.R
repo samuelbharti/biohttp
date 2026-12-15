@@ -73,6 +73,10 @@ is_transient <- function(resp) {
 #' Timeout, bounded retry on transient failures, an attributable user agent, and
 #' optionally a throttle and headers.
 #'
+#' A retry covers a 429, the standard 5xx codes (see [is_transient()]), and a
+#' request that got no response at all, such as a timeout or a dropped
+#' connection. The batched path in [perform_many()] retries the same set.
+#'
 #' `req_error()` is disarmed here on purpose. httr2 would otherwise raise on a
 #' non-2xx, and this package normalizes every outcome into an envelope instead,
 #' so [perform()] needs the response object rather than a condition.
@@ -111,10 +115,14 @@ req_defaults <- function(
   user_agent = default_user_agent()
 ) {
   req <- httr2::req_timeout(req, timeout)
+  # retry_on_failure covers a timeout or a dropped connection. Without it
+  # httr2 retries HTTP responses only, and the batched path retries both, so
+  # one request followed two rules depending on how it was sent (#59).
   req <- httr2::req_retry(
     req,
     max_tries = max_tries,
-    is_transient = is_transient
+    is_transient = is_transient,
+    retry_on_failure = TRUE
   )
   # Do not let httr2 raise on an HTTP error; perform() normalizes it instead.
   req <- httr2::req_error(req, is_error = function(resp) FALSE)

@@ -70,8 +70,9 @@ group_by_host <- function(hosts) {
 #' @section Retry over failed indices, not the whole batch:
 #' httr2 documents `req_retry()` as not firing under `req_perform_parallel()`,
 #' so this function drives its own: a pass after the first re-sends only the
-#' requests that came back `rate_limited`, `timeout`, or a 5xx. A settled
-#' answer (`ok`, `no_data`, any other 4xx) is never retried. Before a retry
+#' requests that came back `rate_limited`, `timeout`, a 5xx, or with no
+#' response at all. A settled answer (`ok`, `no_data`, any other 4xx) is never
+#' retried. Before a retry
 #' pass, the host's recorded pause is honored (see [ratelimit_wait()]), set
 #' from that pass's `Retry-After` when a 429 or 503 sent one, or an
 #' exponential backoff otherwise. See [transport_stats()] to see what a call
@@ -228,13 +229,15 @@ perform_many_with <- function(
 
 # rate_limited and timeout are always worth another try. A 5xx classifies as
 # "error" with the code preserved in $http, so the retryable ones are named
-# explicitly here, matching is_transient() in request.R. Any other 4xx is a
-# settled answer (a 404 is no_data, not this) and is never retried.
+# explicitly here, matching is_transient() in request.R. An error with no HTTP
+# code is a transport failure, such as a dropped connection, which
+# req_defaults() also retries (#59). Any other 4xx is a settled answer (a 404
+# is no_data, not this) and is never retried.
 is_retryable_envelope <- function(r) {
   r$status %in%
     c("rate_limited", "timeout") ||
     (identical(r$status, "error") &&
-      isTRUE(r$http %in% c(500L, 502L, 503L, 504L)))
+      (is.na(r$http) || r$http %in% c(500L, 502L, 503L, 504L)))
 }
 
 # Recycle a length-1 argument across n requests, or pass through a vector that
@@ -334,8 +337,8 @@ cached_many <- function(
 #' @inheritParams perform_many
 #' @param timeout Seconds before a request is abandoned.
 #' @param max_tries Total attempts, including the first. A retry pass
-#'   re-sends only the entries that came back `rate_limited`, `timeout`, or
-#'   a 5xx, honoring `Retry-After` between passes. See the retry section on
+#'   re-sends only the entries that came back `rate_limited`, `timeout`, a
+#'   5xx, or with no response, honoring `Retry-After` between passes. See the retry section on
 #'   [perform_many()].
 #' @param headers A named list of headers, all marked sensitive.
 #' @param throttle A throttle spec. See [req_defaults()].

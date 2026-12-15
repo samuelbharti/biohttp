@@ -27,6 +27,21 @@ app_process <- function() {
     res$set_status(code)$send_json(list(attempts = n), auto_unbox = TRUE)
   })
 
+  # Too slow the first time, quick after. Only a retry on a transport failure
+  # gets an answer out of it. The server handles one request at a time, so the
+  # first wait has ended before httr2's backoff (at least 1 second) is over.
+  app$locals$slow <- 0L
+  app$get("/slow", function(req, res) {
+    req$app$locals$slow <- req$app$locals$slow + 1L
+    if (req$app$locals$slow == 1L) {
+      Sys.sleep(1)
+    }
+    res$set_status(200)$send_json(
+      list(attempts = req$app$locals$slow),
+      auto_unbox = TRUE
+    )
+  })
+
   app$get("/dead", function(req, res) {
     req$app$locals$dead <- req$app$locals$dead + 1L
     res$set_status(404)$send_json(
@@ -69,6 +84,25 @@ test_that("a transient 503 is retried even though req_error is disarmed", {
 
   expect_identical(res$status, "ok")
   expect_equal(seen(proc)$flaky, 3)
+})
+
+test_that("a timeout is retried in a single call (#59)", {
+  proc <- app_process()
+  on.exit(try(proc$stop(), silent = TRUE), add = TRUE)
+  breaker_reset()
+  cache_reset()
+
+  req <- req_defaults(
+    httr2::request(proc$url("/slow")),
+    max_tries = 2,
+    timeout = 0.3
+  )
+  expect_true(req$policies$retry_on_failure)
+
+  res <- perform(req, "Slow")
+
+  expect_identical(res$status, "ok")
+  expect_equal(res$data$attempts, 2)
 })
 
 test_that("a 404 is not retried, because it is a settled answer", {
