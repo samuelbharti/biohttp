@@ -148,6 +148,53 @@ test_that("a breaker opened by one pass keeps that pass's results (#63)", {
   ratelimit_reset()
 })
 
+test_that("a 429 on the last pass still records a pause (#57)", {
+  breaker_reset()
+  ratelimit_reset()
+  httr2::local_mocked_responses(function(req) {
+    httr2::response(status_code = 429, headers = list(`Retry-After` = "60"))
+  })
+  reqs <- list(req_defaults(httr2::request("https://rl.test/a")))
+
+  res <- perform_many(reqs, "S", max_tries = 1)
+
+  expect_identical(res[[1]]$status, "rate_limited")
+  waited <- NULL
+  ratelimit_wait("rl.test", sleep = function(s) waited <<- s)
+  expect_equal(waited, 60, tolerance = 0.5)
+  ratelimit_reset()
+})
+
+test_that("a 503 with no Retry-After on the last pass records the default", {
+  breaker_reset()
+  ratelimit_reset()
+  withr::local_envvar(BIOHTTP_RATELIMIT_DEFAULT_PAUSE = "7")
+  httr2::local_mocked_responses(function(req) {
+    httr2::response(status_code = 503)
+  })
+  reqs <- list(req_defaults(httr2::request("https://rl.test/a")))
+
+  perform_many(reqs, "S", max_tries = 1)
+
+  waited <- NULL
+  ratelimit_wait("rl.test", sleep = function(s) waited <<- s)
+  expect_equal(waited, 7, tolerance = 0.5)
+  ratelimit_reset()
+})
+
+test_that("a 500 on the last pass records no pause", {
+  breaker_reset()
+  ratelimit_reset()
+  httr2::local_mocked_responses(function(req) {
+    httr2::response(status_code = 500)
+  })
+  reqs <- list(req_defaults(httr2::request("https://rl.test/a")))
+
+  perform_many(reqs, "S", max_tries = 1)
+
+  expect_identical(ratelimit_wait("rl.test", sleep = function(s) NULL), 0)
+})
+
 test_that("a 404 is a settled answer and is never retried", {
   breaker_reset()
   calls <- 0L

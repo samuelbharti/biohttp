@@ -73,11 +73,11 @@ group_by_host <- function(hosts) {
 #' so this function drives its own: a pass after the first re-sends only the
 #' requests that came back `rate_limited`, `timeout`, a 5xx, or with no
 #' response at all. A settled answer (`ok`, `no_data`, any other 4xx) is never
-#' retried. Before a retry
-#' pass, the host's recorded pause is honored (see [ratelimit_wait()]), set
-#' from that pass's `Retry-After` when a 429 or 503 sent one, or an
-#' exponential backoff otherwise. See [transport_stats()] to see what a call
-#' actually dispatched.
+#' retried. Before a retry pass, the host's recorded pause is honored (see
+#' [ratelimit_wait()]), set from that pass's `Retry-After` when a 429 or 503
+#' sent one, or an exponential backoff otherwise. A 429 or 503 on the last
+#' pass also records a pause, so the next call to the same host waits it out.
+#' See [transport_stats()] to see what a call actually dispatched.
 #'
 #' @param reqs A list of httr2 requests, each prepared with [req_defaults()].
 #' @param source A friendly label for the service, used in the user-facing
@@ -214,6 +214,16 @@ perform_many_with <- function(
       )
       retryable <- vapply(results, is_retryable_envelope, logical(1))
       if (pass >= max_tries || !any(retryable)) {
+        # No pass follows, but the next call to this host would go out at
+        # once. A 429 or a 503 asked for a pause, so the ledger keeps it for
+        # that call (#57).
+        limited <- vapply(results, asked_to_slow_down, logical(1))
+        if (any(limited)) {
+          ratelimit_record(
+            host,
+            retry_after = longest_retry_after(results[limited])
+          )
+        }
         break
       }
       retry_after <- vapply(
@@ -243,6 +253,19 @@ is_retryable_envelope <- function(r) {
     c("rate_limited", "timeout") ||
     (identical(r$status, "error") &&
       (is.na(r$http) || r$http %in% c(500L, 502L, 503L, 504L)))
+}
+
+# A 429, or a 503, which some sources send with a Retry-After of its own.
+asked_to_slow_down <- function(r) {
+  identical(r$status, "rate_limited") || isTRUE(r$http == 503L)
+}
+
+# The longest Retry-After among the envelopes, or NULL when none sent one, so
+# ratelimit_record() falls back to its default pause.
+longest_retry_after <- function(results) {
+  waits <- vapply(results, function(r) r$retry_after %||% NA_real_, numeric(1))
+  waits <- waits[!is.na(waits)]
+  if (length(waits) == 0L) NULL else max(waits)
 }
 
 # Recycle a length-1 argument across n requests, or pass through a vector that
