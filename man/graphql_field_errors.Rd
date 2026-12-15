@@ -22,6 +22,7 @@ the fields, or the aliases, that failed while keeping the ones that
 answered. See the partial data section of \code{\link[=graphql_error]{graphql_error()}}.
 }
 \examples{
+# A service that follows the spec names the failed field in `path`.
 res <- status_ok(data = list(
   data = list(g1 = list(id = "ENSG00000012048"), g2 = NULL),
   errors = list(list(message = "Gene not found", path = list("g2")))

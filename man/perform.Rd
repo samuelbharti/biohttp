@@ -32,6 +32,10 @@ JSON, otherwise the text with any HTML tags removed. Credentials passed in
 
 Short-circuits to a \code{skipped} envelope without sending anything when the
 host's breaker is open. See \code{\link[=breaker_open]{breaker_open()}}.
+
+Prepare the request with \code{\link[=req_defaults]{req_defaults()}} first, which disarms httr2's
+error raising. Without that, \code{req_perform()} throws on a non-2xx and a
+perfectly reachable host is recorded as a transport failure.
 }
 \section{Rate limits}{
 
@@ -42,10 +46,6 @@ once, with the remaining wait in \code{retry_after}. Once such a pause has held
 for that long, the next call goes out to see whether the host is back. A
 429 or a 503 records a pause for the next call to the same host, from
 \code{Retry-After} when the response sent one.
-
-The request must have been through \code{\link[=req_defaults]{req_defaults()}}, which disarms httr2's
-error raising. Without that, \code{req_perform()} throws on a non-2xx and a
-perfectly reachable host is recorded as a transport failure.
 }
 
 \examples{

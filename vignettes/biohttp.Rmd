@@ -431,6 +431,7 @@ that failed when the service sends one. gnomAD leaves `path` out, so there the
 `null` alias is what tells you which gene failed.
 
 ```{r}
+# A service that follows the spec names the failed field in `path`.
 res <- status_ok(data = list(
   data = list(g1 = list(gene_id = "ENSG00000012048"), g2 = NULL),
   errors = list(list(message = "Gene not found", path = list("g2")))
@@ -439,7 +440,7 @@ graphql_error(res, "API", partial = TRUE)
 graphql_field_errors(res)
 ```
 
-## What the transport did
+## Transport counts
 
 `transport_stats()` counts, per host, the requests sent, how many of those were
 retries, how many came back rate limited, and how many calls the cache answered:

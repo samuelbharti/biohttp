@@ -30,6 +30,10 @@
 #' Short-circuits to a `skipped` envelope without sending anything when the
 #' host's breaker is open. See [breaker_open()].
 #'
+#' Prepare the request with [req_defaults()] first, which disarms httr2's
+#' error raising. Without that, `req_perform()` throws on a non-2xx and a
+#' perfectly reachable host is recorded as a transport failure.
+#'
 #' @section Rate limits:
 #' Before sending, the call waits out any pause recorded for the host (see
 #' [ratelimit_wait()]). A pause longer than `BIOHTTP_RATELIMIT_MAX_PAUSE` (60
@@ -38,10 +42,6 @@
 #' for that long, the next call goes out to see whether the host is back. A
 #' 429 or a 503 records a pause for the next call to the same host, from
 #' `Retry-After` when the response sent one.
-#'
-#' The request must have been through [req_defaults()], which disarms httr2's
-#' error raising. Without that, `req_perform()` throws on a non-2xx and a
-#' perfectly reachable host is recorded as a transport failure.
 #'
 #' @param req An httr2 request, prepared with [req_defaults()].
 #' @param source A friendly label for the service, used in the user-facing

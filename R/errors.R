@@ -186,10 +186,10 @@ http_error_message <- function(
 #' fails, the others still resolve, and the failed one is `null` in `data`
 #' with an entry in `errors`. The GraphQL spec has that entry name the field
 #' in `path`, though not every service sends one. gnomAD answers an aliased
-#' batch query that names one unknown gene this way, without a `path`. With `partial = TRUE`, a
-#' response whose `data` is not `null` passes, and [graphql_field_errors()]
-#' lists the fields that failed. Only a response with no `data` at all is an
-#' error.
+#' batch query that names one unknown gene this way, without a `path`. With
+#' `partial = TRUE`, a response whose `data` is not `null` passes, and
+#' [graphql_field_errors()] lists the fields that failed. Only a response with
+#' no `data` at all is an error.
 #'
 #' @param res An envelope from [post_json()] or [perform()].
 #' @param source A friendly label for the service.
@@ -205,7 +205,8 @@ http_error_message <- function(
 #' queried <- status_ok(data = list(errors = list(list(message = "bad"))))
 #' graphql_error(queried, "G")$status
 #'
-#' # One alias failed, the other answered.
+#' # One alias failed, the other answered. A service that follows the spec
+#' # names the failed field in `path`.
 #' mixed <- status_ok(data = list(
 #'   data = list(g1 = list(id = "ENSG00000012048"), g2 = NULL),
 #'   errors = list(list(message = "Gene not found", path = list("g2")))
@@ -254,6 +255,7 @@ graphql_error <- function(res, source = "API", partial = FALSE) {
 #'   leaves it out. Zero rows when there are no errors.
 #'
 #' @examples
+#' # A service that follows the spec names the failed field in `path`.
 #' res <- status_ok(data = list(
 #'   data = list(g1 = list(id = "ENSG00000012048"), g2 = NULL),
 #'   errors = list(list(message = "Gene not found", path = list("g2")))

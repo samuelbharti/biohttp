@@ -11,8 +11,6 @@
 
 transport_stats_env <- new.env(parent = emptyenv())
 
-STATS_COUNTS <- c("dispatched", "retried", "rate_limited", "cache_hits")
-
 transport_stats_record <- function(
   host,
   dispatched = 0L,
@@ -21,7 +19,7 @@ transport_stats_record <- function(
   cache_hits = 0L
 ) {
   cur <- transport_stats_env[[host]] %||%
-    stats::setNames(as.list(integer(length(STATS_COUNTS))), STATS_COUNTS)
+    list(dispatched = 0L, retried = 0L, rate_limited = 0L, cache_hits = 0L)
   transport_stats_env[[host]] <- list(
     dispatched = cur$dispatched + as.integer(dispatched),
     retried = cur$retried + as.integer(retried),

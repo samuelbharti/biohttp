@@ -39,8 +39,8 @@ matching the encoder httr2 builds query strings with. It is already a hard
 with R itself, so it costs a consumer nothing either; it is declared because
 `R CMD check` requires a declaration for anything reached with `::`.
 
-`stats` is there because the batched retry calls `stats::runif()` to spread
-its backoff. It ships with R too.
+`stats` is there because the retry backoff calls `stats::runif()` to spread
+its pauses. It ships with R too.
 
 ## No compiled code
 

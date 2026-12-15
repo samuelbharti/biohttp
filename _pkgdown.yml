@@ -125,7 +125,7 @@ reference:
       - cached
       - cache_reset
 
-  - title: What the transport did
+  - title: Transport counts
     desc: >
       Counts per host. Use these if you want to know how much of a run was a
       second try, how often a source pushed back, and how many calls the cache
