@@ -215,7 +215,13 @@ perform_many_with <- function(
         max_active = max_active
       )
       results <- lapply(seq_along(todo), function(k) {
-        classify_result(resps[[k]], source, host, read_body, secret_query)
+        classify_result(
+          resps[[k]],
+          source,
+          host,
+          read_body,
+          request_secrets(reqs[[todo[k]]], secret_query)
+        )
       })
       for (k in seq_along(todo)) {
         out[[todo[k]]] <- results[[k]]

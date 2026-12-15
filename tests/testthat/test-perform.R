@@ -488,3 +488,37 @@ test_that("post_form_many shares entries with post_form", {
   )
   cache_reset()
 })
+
+test_that("an error body that echoes a header token is redacted", {
+  breaker_reset()
+  ratelimit_reset()
+  httr2::local_mocked_responses(function(req) {
+    json_response('{"message":"Invalid API key: dummy-token-for-tests"}', 401L)
+  })
+  req <- req_defaults(
+    httr2::request("https://mock.test/x"),
+    max_tries = 1,
+    headers = list(`x-api-key` = "dummy-token-for-tests")
+  )
+
+  res <- perform(req, "S")
+  expect_identical(
+    res$detail,
+    "S returned HTTP 401: Invalid API key: <redacted>"
+  )
+
+  many <- perform_many(list(req), "S", max_tries = 1)
+  expect_identical(many[[1]]$detail, res$detail)
+
+  # The token alone, echoed without its scheme.
+  bearer <- req_defaults(
+    httr2::request("https://mock.test/x"),
+    max_tries = 1,
+    headers = list(Authorization = "Bearer dummy-token-for-tests")
+  )
+  expect_no_match(
+    perform(bearer, "S")$detail,
+    "dummy-token-for-tests",
+    fixed = TRUE
+  )
+})

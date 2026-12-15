@@ -65,8 +65,8 @@ its whole retry budget on requests that never had a chance.
   version used to be sent with biohttp's version as its own (#62).
 * For a 4xx or a 5xx, `detail` keeps up to 300 characters of what the
   service said, its `message`, `error` or `detail` field when the body is
-  JSON. Credentials in `secret_query` are redacted from it. `error` is
-  unchanged (#52).
+  JSON. Credentials in `secret_query` and in redacted headers are removed
+  from it. `error` is unchanged (#52).
 * `graphql_error()` puts the error messages in `detail`, and an empty
   `errors` array is no longer an error.
 * `get_json_many()` and `get_text_many()` take the batch size from the longer

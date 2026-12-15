@@ -101,3 +101,44 @@ redact_secrets <- function(text, secrets = NULL) {
   }
   text
 }
+
+# Every value to keep out of the text built from a request's outcome: the
+# query-string credentials, and the values of the request's redacted headers.
+# req_defaults() marks every header it is given as sensitive, and httr2 marks
+# Authorization by itself. A service that echoes a token in its error body
+# would otherwise put it in `detail`, which goes to a log.
+request_secrets <- function(req, secret_query = NULL) {
+  values <- c(
+    as.character(unlist(secret_query, use.names = FALSE)),
+    secret_header_values(req)
+  )
+  # A scheme and a token, as in "Bearer <token>". A service may echo the token
+  # alone. Short words such as the scheme are left as they are.
+  parts <- unlist(strsplit(values, "\\s+"))
+  unique(c(values, parts[nchar(parts) >= 8]))
+}
+
+secret_header_values <- function(req) {
+  values <- tryCatch(
+    {
+      get_headers <- getExportedValue("httr2", "req_get_headers")
+      shown <- get_headers(req, "reveal")
+      hidden <- get_headers(req, "redact")
+      changed <- vapply(
+        seq_along(shown),
+        function(i) !identical(shown[[i]], hidden[[i]]),
+        logical(1)
+      )
+      shown[changed]
+    },
+    # httr2 before 1.2.0 has no req_get_headers(). It keeps the values as they
+    # are, with the redacted names in an attribute.
+    error = function(e) {
+      tryCatch(
+        req$headers[intersect(attr(req$headers, "redact"), names(req$headers))],
+        error = function(e) NULL
+      )
+    }
+  )
+  as.character(unlist(values, use.names = FALSE))
+}

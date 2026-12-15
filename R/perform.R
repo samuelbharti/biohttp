@@ -25,7 +25,7 @@
 #' For a 4xx or a 5xx, `detail` carries up to 300 characters of what the
 #' service said: its `message`, `error` or `detail` field when the body is
 #' JSON, otherwise the text with any HTML tags removed. Credentials passed in
-#' `secret_query` are redacted from it.
+#' `secret_query` or in a redacted header are removed from it.
 #'
 #' Short-circuits to a `skipped` envelope without sending anything when the
 #' host's breaker is open. See [breaker_open()].
@@ -103,6 +103,7 @@ perform_with <- function(req, source, read_body, secret_query = NULL) {
   # The secret goes on here, at dispatch, and nowhere earlier. Everything built
   # from the request before this point (the cache key, anything printable) sees
   # a URL with no credential in it. See R/secrets.R.
+  secrets <- request_secrets(req, secret_query)
   req <- apply_secret_query(req, secret_query)
   # Only a transport failure trips the breaker, so the request itself is the
   # sole thing wrapped here. Once a response is in hand the host is reachable,
@@ -118,7 +119,7 @@ perform_with <- function(req, source, read_body, secret_query = NULL) {
     tryCatch(httr2::req_perform(req), error = function(e) e),
     httr2_retry = function(cnd) retries$n <- retries$n + 1L
   )
-  res <- classify_result(resp, source, host, read_body, secret_query)
+  res <- classify_result(resp, source, host, read_body, secrets)
   transport_stats_record(
     host,
     dispatched = 1L + retries$n,
@@ -142,12 +143,16 @@ perform_with <- function(req, source, read_body, secret_query = NULL) {
 # `resp` is either an httr2 response or the condition raised when no response
 # arrived at all. req_perform() and req_perform_parallel(on_error = "continue")
 # both hand back that same pair of possibilities.
+#
+# `secrets` are the values to keep out of every message built here: the
+# query-string credentials and the request's redacted headers. See
+# request_secrets() in R/secrets.R.
 classify_result <- function(
   resp,
   source,
   host,
   read_body,
-  secret_query = NULL
+  secrets = NULL
 ) {
   if (inherits(resp, "condition")) {
     malformed <- is_malformed_reply(resp)
@@ -169,13 +174,13 @@ classify_result <- function(
       error = http_error_message(source, condition = resp),
       # A curl failure message normally carries the URL that failed, which is
       # the one place a query-string credential can still surface.
-      detail = redact_secrets(detail, secret_query)
+      detail = redact_secrets(detail, secrets)
     ))
   }
   http <- httr2::resp_status(resp)
   breaker_record(host, reachable = TRUE)
   if (http < 200 || http >= 300) {
-    excerpt <- error_body_excerpt(resp, secret_query)
+    excerpt <- error_body_excerpt(resp, secrets)
     return(envelope(
       classify_http(http),
       source = source,
@@ -218,7 +223,7 @@ classify_result <- function(
           " returned an unreadable body: ",
           conditionMessage(body)
         ),
-        secret_query
+        secrets
       )
     ))
   }
@@ -234,7 +239,7 @@ classify_result <- function(
 # Some services echo the request URL in their error text.
 ERROR_EXCERPT_CHARS <- 300L
 
-error_body_excerpt <- function(resp, secret_query = NULL) {
+error_body_excerpt <- function(resp, secrets = NULL) {
   if (!httr2::resp_has_body(resp)) {
     return(NULL)
   }
@@ -262,7 +267,7 @@ error_body_excerpt <- function(resp, secret_query = NULL) {
   if (!nzchar(text)) {
     return(NULL)
   }
-  truncate_text(redact_secrets(text, secret_query), ERROR_EXCERPT_CHARS)
+  truncate_text(redact_secrets(text, secrets), ERROR_EXCERPT_CHARS)
 }
 
 looks_like_html <- function(resp, text) {
