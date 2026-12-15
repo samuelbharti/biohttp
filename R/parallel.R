@@ -311,8 +311,12 @@ recycle_arg <- function(x, n, what) {
 
 # One GET per request, for get_json_many() and get_text_many(). The batch is as
 # long as the longer of `path` and `queries`, and a length-1 one of either is
-# used for every request. A batch of files that differ only by path needs no
+# used for every request. A batch of files that differ only by path passes no
 # queries at all (#60).
+#
+# An empty `queries` list is an empty batch, whatever `path` says. A caller who
+# builds queries from an empty gene list gets no requests back, as in 0.1.2,
+# and not one bare request to `path`.
 build_get_many <- function(
   base_url,
   path,
@@ -323,9 +327,18 @@ build_get_many <- function(
   throttle,
   curl_options
 ) {
-  n <- max(length(path), length(queries))
+  n <- if (is.null(queries)) {
+    length(path)
+  } else if (length(queries) == 0L) {
+    0L
+  } else {
+    max(length(path), length(queries))
+  }
+  if (n == 0L) {
+    return(list())
+  }
   paths <- recycle_arg(path, n, "path")
-  queries <- if (length(queries) == 0L) {
+  queries <- if (is.null(queries)) {
     rep(list(list()), n)
   } else {
     recycle_arg(queries, n, "queries")
@@ -427,6 +440,8 @@ cached_many <- function(
 #' @param queries A list of named lists, one per request. Length 1 to use the
 #'   same query for every request. Blank values are dropped from each. The
 #'   batch has one request per entry in the longer of `path` and `queries`.
+#'   `NULL`, the default, sends one request per `path` with no query. An empty
+#'   list is an empty batch.
 #' @inheritParams perform_many
 #' @inheritParams get_json
 #' @param timeout Seconds before a request is abandoned.
@@ -469,7 +484,7 @@ cached_many <- function(
 get_json_many <- function(
   base_url,
   path = NULL,
-  queries = list(),
+  queries = NULL,
   source = "API",
   timeout = 15,
   max_tries = 3,
@@ -553,7 +568,7 @@ get_json_many <- function(
 get_text_many <- function(
   base_url,
   path = NULL,
-  queries = list(),
+  queries = NULL,
   source = "API",
   timeout = 30,
   max_tries = 3,

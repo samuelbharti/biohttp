@@ -7,7 +7,7 @@
 get_text_many(
   base_url,
   path = NULL,
-  queries = list(),
+  queries = NULL,
   source = "API",
   timeout = 30,
   max_tries = 3,
@@ -29,7 +29,9 @@ every request, or one per request.}
 
 \item{queries}{A list of named lists, one per request. Length 1 to use the
 same query for every request. Blank values are dropped from each. The
-batch has one request per entry in the longer of \code{path} and \code{queries}.}
+batch has one request per entry in the longer of \code{path} and \code{queries}.
+\code{NULL}, the default, sends one request per \code{path} with no query. An empty
+list is an empty batch.}
 
 \item{source}{A friendly label for the service, used in the user-facing
 message. For example \code{"MyGene"}.}

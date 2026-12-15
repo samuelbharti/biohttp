@@ -383,6 +383,25 @@ test_that("a batch that varies only the path needs no queries (#60)", {
   cache_reset()
 })
 
+test_that("an empty queries list is an empty batch, whatever the path", {
+  breaker_reset()
+  cache_reset()
+  httr2::local_mocked_responses(function(req) stop("nothing may be sent"))
+  genes <- character(0)
+
+  res <- get_json_many(
+    "https://mock.test",
+    path = "query",
+    queries = lapply(genes, function(g) list(q = g)),
+    source = "S"
+  )
+  expect_identical(res, list())
+  expect_identical(
+    get_text_many("https://mock.test", path = "a.tsv", queries = list()),
+    list()
+  )
+})
+
 test_that("a length-1 queries is used for every path (#60)", {
   breaker_reset()
   cache_reset()

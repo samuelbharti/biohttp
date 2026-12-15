@@ -71,7 +71,9 @@ its whole retry budget on requests that never had a chance.
   `errors` array is no longer an error.
 * `get_json_many()` and `get_text_many()` take the batch size from the longer
   of `path` and `queries`, and use a length-1 `queries` for every request. A
-  batch of files that differ only by path needs no queries (#60).
+  batch of files that differ only by path needs no queries, and `queries`
+  now defaults to `NULL`. An empty `queries` list is still an empty batch
+  (#60).
 * A query or form value with several elements is sent as one comma-separated
   value. It used to raise out of `get_json()` (#61).
 * httr2 1.1.1 or later is required, for `max_active` and the token-bucket
