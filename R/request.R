@@ -128,10 +128,9 @@ is_transient <- function(resp) {
 #'   honest bucket per host. Defaults to the request's own host.
 #' @param user_agent The User-Agent string. See [user_agent()].
 #' @param curl_options An optional named list of curl options, passed to
-#'   [httr2::req_options()]. They change how a request travels, not what it
-#'   asks for, so they are not part of the cache key. A host whose replies
-#'   HTTP/2 refuses can be asked for HTTP/1.1 with
-#'   `list(http_version = 2L)`.
+#'   [httr2::req_options()]. A host whose replies HTTP/2 refuses can be asked
+#'   for HTTP/1.1 with `list(http_version = 2L)`. The wrappers put them in the
+#'   cache key, since some options, such as `range`, change the answer.
 #'
 #' @return The request, with the options applied.
 #'

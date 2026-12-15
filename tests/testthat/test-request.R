@@ -135,7 +135,7 @@ test_that("a throttle realm defaults to the request's own host", {
   expect_match(req$policies$throttle_realm, "one.test")
 })
 
-test_that("curl_options reach the request and stay out of the cache key (#50)", {
+test_that("curl_options reach the request and are part of the cache key", {
   req <- req_defaults(
     httr2::request("https://h.test"),
     curl_options = list(http_version = 2L)
@@ -146,7 +146,8 @@ test_that("curl_options reach the request and stay out of the cache key (#50)", 
   cache_reset()
   seen <- list()
   httr2::local_mocked_responses(function(req) {
-    seen[[length(seen) + 1L]] <<- req$options$http_version
+    version <- req$options$http_version
+    seen[[length(seen) + 1L]] <<- if (is.null(version)) NA else version
     httr2::response(
       status_code = 200,
       headers = list(`content-type` = "application/json"),
@@ -160,9 +161,18 @@ test_that("curl_options reach the request and stay out of the cache key (#50)", 
     source = "S",
     curl_options = list(http_version = 2L)
   )
-  # Served from the entry the first call stored.
-  get_json("https://h.test", path = "x", source = "S")
+  # The same options: served from the entry the first call stored.
+  get_json(
+    "https://h.test",
+    path = "x",
+    source = "S",
+    curl_options = list(http_version = 2L)
+  )
   expect_identical(seen, list(2L))
+  # No options: a different entry, since an option can change the answer.
+  get_json("https://h.test", path = "x", source = "S")
+  expect_identical(seen, list(2L, NA))
+  seen <- list()
 
   get_text_many(
     "https://h.test",
@@ -176,6 +186,6 @@ test_that("curl_options reach the request and stay out of the cache key (#50)", 
     source = "S",
     curl_options = list(http_version = 2L)
   )
-  expect_identical(seen, list(2L, 2L, 2L, 2L))
+  expect_identical(seen, list(2L, 2L, 2L))
   cache_reset()
 })

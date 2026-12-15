@@ -30,10 +30,9 @@ honest bucket per host. Defaults to the request's own host.}
 \item{user_agent}{The User-Agent string. See \code{\link[=user_agent]{user_agent()}}.}
 
 \item{curl_options}{An optional named list of curl options, passed to
-\code{\link[httr2:req_options]{httr2::req_options()}}. They change how a request travels, not what it
-asks for, so they are not part of the cache key. A host whose replies
-HTTP/2 refuses can be asked for HTTP/1.1 with
-\code{list(http_version = 2L)}.}
+\code{\link[httr2:req_options]{httr2::req_options()}}. A host whose replies HTTP/2 refuses can be asked
+for HTTP/1.1 with \code{list(http_version = 2L)}. The wrappers put them in the
+cache key, since some options, such as \code{range}, change the answer.}
 }
 \value{
 The request, with the options applied.

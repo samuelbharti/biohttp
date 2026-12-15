@@ -47,7 +47,8 @@ its whole retry budget on requests that never had a chance.
   carries data next to its field errors passes. `graphql_field_errors()`
   lists those errors with their paths (#49).
 * `curl_options`, an argument of `req_defaults()` and every wrapper, passed to
-  `httr2::req_options()` and kept out of the cache key. A host whose replies
+  `httr2::req_options()`. The wrappers put it in the cache key, since an
+  option such as `range` changes the answer. A host whose replies
   HTTP/2 refuses can be asked for HTTP/1.1 with
   `curl_options = list(http_version = 2L)` (#50).
 * `transport_stats()` counts single calls too, retries made inside httr2

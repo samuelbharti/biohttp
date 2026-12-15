@@ -498,7 +498,11 @@ get_json <- function(
   )
   # req$url holds no secret, so neither does the key. That is the point: a
   # rate-limit credential must not partition the cache. See R/secrets.R.
-  key <- cache_key(source, paste0("GET ", req$url), list(headers = headers))
+  key <- cache_key(
+    source,
+    paste0("GET ", req$url),
+    key_params(headers, curl_options)
+  )
   cached_with(
     key,
     function() perform(req, source, secret_query),
@@ -562,7 +566,7 @@ post_json <- function(
   key <- cache_key(
     source,
     paste0("POST ", url),
-    list(body = body, headers = headers)
+    key_params(headers, curl_options, body = body)
   )
   cached_with(
     key,
@@ -631,7 +635,7 @@ post_form <- function(
     throttle,
     curl_options = curl_options
   )
-  key <- form_cache_key(source, url, body, headers)
+  key <- form_cache_key(source, url, body, headers, curl_options)
   cached_with(
     key,
     function() perform(req, source, secret_query),
@@ -650,13 +654,27 @@ build_form <- function(url, body) {
   )
 }
 
+# What goes in a wrapper's cache key besides the method and URL: the body,
+# the headers, and the curl options. A curl option can change the answer, as
+# range does, so a call with options never shares an entry with one without.
+# A call without options keeps the key it had before curl_options existed.
+key_params <- function(headers, curl_options = NULL, ...) {
+  params <- list(...)
+  # Single brackets, so a NULL headers is kept as an entry, as before.
+  params["headers"] <- list(headers)
+  if (length(curl_options) > 0) {
+    params$curl_options <- curl_options
+  }
+  params
+}
+
 # Its own prefix, so a form and a JSON body with the same fields never share
 # an entry: the two are different requests and can get different answers.
-form_cache_key <- function(source, url, body, headers) {
+form_cache_key <- function(source, url, body, headers, curl_options = NULL) {
   cache_key(
     source,
     paste0("POST_FORM ", url),
-    list(body = body, headers = headers)
+    key_params(headers, curl_options, body = body)
   )
 }
 
@@ -718,7 +736,7 @@ get_text <- function(
   key <- cache_key(
     source,
     paste0("GET_TEXT ", req$url),
-    list(headers = headers)
+    key_params(headers, curl_options)
   )
   cached_with(
     key,

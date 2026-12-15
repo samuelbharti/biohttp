@@ -536,7 +536,11 @@ get_json_many <- function(
   keys <- vapply(
     reqs,
     function(req) {
-      cache_key(source, paste0("GET ", req$url), list(headers = headers))
+      cache_key(
+        source,
+        paste0("GET ", req$url),
+        key_params(headers, curl_options)
+      )
     },
     character(1)
   )
@@ -623,7 +627,7 @@ get_text_many <- function(
       cache_key(
         source,
         paste0("GET_TEXT ", req$url),
-        list(headers = headers)
+        key_params(headers, curl_options)
       )
     },
     character(1)
@@ -708,7 +712,7 @@ post_form_many <- function(
   })
   keys <- vapply(
     bodies,
-    function(body) form_cache_key(source, url, body, headers),
+    function(body) form_cache_key(source, url, body, headers, curl_options),
     character(1)
   )
   cached_many(
@@ -793,7 +797,7 @@ post_json_many <- function(
       cache_key(
         source,
         paste0("POST ", url),
-        list(body = body, headers = headers)
+        key_params(headers, curl_options, body = body)
       )
     },
     character(1)
