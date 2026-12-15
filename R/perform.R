@@ -22,6 +22,11 @@
 #' outcome, so a caller branches on `res$status` and writes no `tryCatch()` of
 #' its own.
 #'
+#' For a 4xx or a 5xx, `detail` carries up to 300 characters of what the
+#' service said: its `message`, `error` or `detail` field when the body is
+#' JSON, otherwise the text with any HTML tags removed. Credentials passed in
+#' `secret_query` are redacted from it.
+#'
 #' Short-circuits to a `skipped` envelope without sending anything when the
 #' host's breaker is open. See [breaker_open()].
 #'
@@ -156,12 +161,18 @@ classify_result <- function(
   http <- httr2::resp_status(resp)
   breaker_record(host, reachable = TRUE)
   if (http < 200 || http >= 300) {
+    excerpt <- error_body_excerpt(resp, secret_query)
     return(envelope(
       classify_http(http),
       source = source,
       http = http,
       error = http_error_message(source, http = http),
-      detail = paste0(source, " returned HTTP ", http),
+      detail = paste0(
+        source,
+        " returned HTTP ",
+        http,
+        if (!is.null(excerpt)) paste0(": ", excerpt)
+      ),
       # NA when the response carried no Retry-After. Read unconditionally
       # here, not only for 429, because a 503 can carry one too and the
       # batched retry path in parallel.R treats both as retryable.
@@ -198,6 +209,69 @@ classify_result <- function(
     ))
   }
   status_ok(data = body, source = source, http = http)
+}
+
+# A short excerpt of what a service said along with a 4xx or 5xx, or NULL.
+# Many put the reason for a 400 in the body, and the reason is what a caller
+# needs to fix the request (#52). `error`, the sentence a user reads, does not
+# change; the excerpt goes in `detail` only.
+#
+# Redacted before it is cut, so a cut cannot leave half a credential behind.
+# Some services echo the request URL in their error text.
+ERROR_EXCERPT_CHARS <- 300L
+
+error_body_excerpt <- function(resp, secret_query = NULL) {
+  if (!httr2::resp_has_body(resp)) {
+    return(NULL)
+  }
+  text <- tryCatch(
+    suppressWarnings(httr2::resp_body_string(resp)),
+    error = function(e) NULL
+  )
+  if (is.null(text) || is.na(text) || !nzchar(trimws(text))) {
+    return(NULL)
+  }
+  # A JSON error body usually names its reason in one field. The rest of it
+  # (codes, request ids, stack traces) is noise next to that.
+  parsed <- tryCatch(
+    suppressWarnings(read_json_body(resp)),
+    error = function(e) NULL
+  )
+  text <- json_error_message(parsed) %||% text
+  # An HTML error page: drop scripts, styles and tags, keep the words. Plain
+  # text keeps its angle brackets, as in "missing ')' at '<EOF>'".
+  if (looks_like_html(resp, text)) {
+    text <- gsub("(?is)<(script|style)\\b.*?</\\1>", " ", text, perl = TRUE)
+    text <- gsub("<[^>]*>", " ", text)
+  }
+  text <- trimws(gsub("\\s+", " ", text))
+  if (!nzchar(text)) {
+    return(NULL)
+  }
+  text <- redact_secrets(text, secret_query)
+  if (nchar(text) > ERROR_EXCERPT_CHARS) {
+    text <- paste0(substr(text, 1L, ERROR_EXCERPT_CHARS), "...")
+  }
+  text
+}
+
+looks_like_html <- function(resp, text) {
+  type <- tryCatch(httr2::resp_content_type(resp), error = function(e) NA)
+  isTRUE(grepl("html", type, fixed = TRUE)) || grepl("^\\s*<", text)
+}
+
+# The first top-level message, error or detail string in a parsed JSON body.
+json_error_message <- function(parsed) {
+  if (!is.list(parsed)) {
+    return(NULL)
+  }
+  for (field in c("message", "error", "detail")) {
+    value <- parsed[[field]]
+    if (is.character(value) && length(value) == 1L && nzchar(value)) {
+      return(value)
+    }
+  }
+  NULL
 }
 
 #' Perform a request and return the body as text

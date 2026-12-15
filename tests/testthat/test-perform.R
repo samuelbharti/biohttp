@@ -123,6 +123,70 @@ test_that("a query value with several elements is sent comma-separated (#61)", {
   cache_reset()
 })
 
+test_that("a 4xx or 5xx keeps what the service said in detail (#52)", {
+  breaker_reset()
+  req <- req_defaults(httr2::request("https://mock.test/x"), max_tries = 1)
+  detail_for <- function(resp) {
+    httr2::local_mocked_responses(list(resp))
+    res <- perform(req, "S")
+    # The sentence a user reads does not change.
+    expect_identical(res$error, http_error_message("S", http = res$http))
+    res$detail
+  }
+
+  expect_identical(
+    detail_for(json_response('{"message":"Invalid organism: Hsapiens"}', 400L)),
+    "S returned HTTP 400: Invalid organism: Hsapiens"
+  )
+  expect_identical(
+    detail_for(json_response('{"error":"No valid lookup found"}', 400L)),
+    "S returned HTTP 400: No valid lookup found"
+  )
+  expect_identical(
+    detail_for(httr2::response(
+      status_code = 400,
+      body = charToRaw("Error parsing query:\n  missing ')' at '<EOF>'")
+    )),
+    "S returned HTTP 400: Error parsing query: missing ')' at '<EOF>'"
+  )
+  expect_identical(
+    detail_for(httr2::response(
+      status_code = 502,
+      headers = list(`content-type` = "text/html"),
+      body = charToRaw(paste0(
+        "<html><head><style>body {}</style><title>502 Bad Gateway</title>",
+        "</head><body><h1>Bad Gateway</h1></body></html>"
+      ))
+    )),
+    "S returned HTTP 502: 502 Bad Gateway Bad Gateway"
+  )
+  expect_identical(
+    detail_for(httr2::response(status_code = 404)),
+    "S returned HTTP 404"
+  )
+
+  long <- detail_for(httr2::response(
+    status_code = 500,
+    body = charToRaw(strrep("a", 1000))
+  ))
+  expect_identical(nchar(long), nchar("S returned HTTP 500: ") + 300L + 3L)
+})
+
+test_that("an error body that echoes a credential is redacted (#52)", {
+  breaker_reset()
+  httr2::local_mocked_responses(list(json_response(
+    '{"message":"Bad request: /x?api_key=SECRET123456"}',
+    400L
+  )))
+  res <- perform(
+    req_defaults(httr2::request("https://mock.test/x"), max_tries = 1),
+    "S",
+    secret_query = list(api_key = "SECRET123456")
+  )
+  expect_no_match(res$detail, "SECRET123456", fixed = TRUE)
+  expect_match(res$detail, "api_key=<redacted>", fixed = TRUE)
+})
+
 test_that("perform never throws on a transport failure", {
   breaker_reset()
   testthat::local_mocked_bindings(

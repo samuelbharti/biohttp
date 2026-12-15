@@ -25,6 +25,11 @@ outcome, so a caller branches on \code{res$status} and writes no \code{tryCatch(
 its own.
 }
 \details{
+For a 4xx or a 5xx, \code{detail} carries up to 300 characters of what the
+service said: its \code{message}, \code{error} or \code{detail} field when the body is
+JSON, otherwise the text with any HTML tags removed. Credentials passed in
+\code{secret_query} are redacted from it.
+
 Short-circuits to a \code{skipped} envelope without sending anything when the
 host's breaker is open. See \code{\link[=breaker_open]{breaker_open()}}.
 }
